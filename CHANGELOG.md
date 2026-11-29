@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.21 (2026-11-29)
+
+A number after an English word and «،» stays with the Persian words after it.
+
+- In a Persian line such as `Build: از March 3، 12 تا از 40 فایل عوض شده است.` the count `12` belongs to `12 تا از 40 فایل`, but it was drawn inside the English words before the comma, as `March 3، 12`. Read right to left the line seemed to say `از 12، March 3 تا`, as if the dates were mixed up. rtlfix now draws a number that comes right after «،» on the Persian side when a Persian word follows it, so the line reads `از March 3، 12 تا از 40 فایل`. The same goes for `در Test Suite، 14 تست رد شد.` and for signed numbers such as `در Model A، +2.5% بهتر شد`, which keep their sign.
+- A number that belongs with the English words, such as the year in `(The Hobbit، 1937)`, is drawn as before.
+- This applies on Linux, macOS and Windows alike.
+
 ## 1.4.20 (2026-11-22)
 
 Times after «ساعت» stay in place on Windows.

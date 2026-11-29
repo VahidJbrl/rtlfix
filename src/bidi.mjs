@@ -116,7 +116,7 @@ export function resolveLevels(cps, paraLevel, opts) {
   return resolveClasses(classesOf(cps), paraLevel, cps, opts);
 }
 
-export function resolveClasses(initial, paraLevel, cps = null, { glue = true } = {}) {
+export function resolveClasses(initial, paraLevel, cps = null, { glue = true, prose = glue } = {}) {
   const n = initial.length;
   if (paraLevel !== 0 && paraLevel !== 1) paraLevel = Math.max(0, firstStrong(initial, 0, n));
   const levels = new Uint8Array(n);
@@ -233,7 +233,7 @@ export function resolveClasses(initial, paraLevel, cps = null, { glue = true } =
       for (const i of next) seq.push(i);
       last = seq[seq.length - 1];
     }
-    resolveSequence(seq, initial, types, levels, embed, paraLevel, cps, glue, kept, keptPos);
+    resolveSequence(seq, initial, types, levels, embed, paraLevel, cps, glue, prose, kept, keptPos);
   }
 
   for (let i = 0; i < n; i++) {
@@ -254,7 +254,7 @@ export function resolveClasses(initial, paraLevel, cps = null, { glue = true } =
   return levels;
 }
 
-function resolveSequence(seq, initial, types, levels, embed, paraLevel, cps, glue, kept, keptPos) {
+function resolveSequence(seq, initial, types, levels, embed, paraLevel, cps, glue, prose, kept, keptPos) {
   const len = seq.length;
   const level = embed[seq[0]];
   const e = level & 1 ? R : L;
@@ -299,10 +299,21 @@ function resolveSequence(seq, initial, types, levels, embed, paraLevel, cps, glu
   }
   for (let k = 0; k < len; k++) if (t[k] === ES || t[k] === ET || t[k] === CS) t[k] = ON;
   strong = sos;
+  const comma = prose && cps && e === R;
+  let reset = false;
   for (let k = 0; k < len; k++) {
     const c = t[k];
-    if (c === L || c === R) strong = c;
-    else if (c === EN && strong === L) t[k] = L;
+    if (c === L || c === R) {
+      strong = c;
+      reset = false;
+    } else if (c === EN && strong === L) {
+      t[k] = L;
+    } else if (comma && strong === L && PROSE.has(cps[seq[k]]) && countAhead(seq, initial, t, cps, k + 1)) {
+      strong = R;
+      reset = true;
+    } else if (c === EN && reset && k > 0 && t[k - 1] === ON && SIGNS.has(cps[seq[k - 1]]) && (k < 2 || initial[seq[k - 2]] === WS || PROSE.has(cps[seq[k - 2]]))) {
+      t[k - 1] = EN;
+    }
   }
 
   if (cps) {
@@ -405,6 +416,17 @@ function resolveSequence(seq, initial, types, levels, embed, paraLevel, cps, glu
   }
 }
 
+function countAhead(seq, initial, t, cps, m) {
+  const len = seq.length;
+  while (m < len && initial[seq[m]] === WS) m++;
+  if (m < len && t[m] === ON && SIGNS.has(cps[seq[m]])) m++;
+  const from = m;
+  while (m < len && t[m] === EN) m++;
+  if (m === from) return false;
+  while (m < len && initial[seq[m]] === WS) m++;
+  return m < len && (initial[seq[m]] === R || initial[seq[m]] === AL);
+}
+
 export function visualOrder(levels) {
   const n = levels.length;
   const order = new Array(n);
@@ -446,6 +468,7 @@ export function reorderLine(line, paraLevel) {
 const GAPS = new Set([0x20, 0xa0, 0x3000, 0x202f, 0x205f, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a]);
 const STOPS = new Set([0x2c, 0x3b, 0x3a, 0x2e, 0x21, 0x3f, 0x60c, 0x61b, 0x61f]);
 const PROSE = new Set([0x60c, 0x61b, 0x61f]);
+const SIGNS = new Set([0x2b, 0x2d, 0x2212]);
 const AFTER_DIGITS = new Set([0x25, 0x66a, 0x2030, 0x2031, 0xb0]);
 const BEFORE_DIGITS = new Set([0x24, 0x20ac, 0xa3, 0xa5, 0x20b9, 0x23]);
 const isDigitCp = (cp) => cp >= 0 && (bidiClass(cp) === EN || bidiClass(cp) === AN);
@@ -695,7 +718,7 @@ function tryVisual(cps, t0, p, runs, flip, swappedFirst, hint) {
   if (ok) {
     const back = visualOrder(resolveLevels(text, p, { glue: false }));
     for (let j = 0; j < back.length && ok; j++) ok = order[back[j]] === j;
-    if (ok) kept = visualOrder(resolveLevels(text, p)).every((k, j) => order[k] === j);
+    if (ok) kept = visualOrder(resolveLevels(text, p, { prose: false })).every((k, j) => order[k] === j);
   }
   let flips = swappedFirst === (p === 1) ? 0 : 1;
   for (const f of flip) flips += f;

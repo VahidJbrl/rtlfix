@@ -882,3 +882,18 @@ test('Claude Code on Windows: a time after the word for hour stays with it', () 
     assert.equal(windows.row(1), linux.row(1));
   }
 });
+
+test('a number after an English word and a Persian comma stays with the Persian words after it', () => {
+  const cases = [
+    ['Build: از March 3، 12 تا از 40 فایل عوض شده است.', `${joined('تا')} 12 ،March 3 ${joined('از')} :Build`],
+    ['در Test Suite، 14 تست رد شد.', `${joined('تست')} 14 ،Test Suite ${joined('در')}`],
+    ['نتیجه در Model A، +2.5% بهتر شد و در Model B، -1.5% بدتر.', `.${joined('بدتر')} -1.5% ،Model B ${joined('بهتر شد و در')} +2.5% ،Model A ${joined('نتیجه در')}`],
+    ['کتاب (The Hobbit، 1937) را خواندم.', `${joined('را خواندم')} (The Hobbit، 1937) ${joined('کتاب')}`],
+  ];
+  for (const [text, part] of cases) {
+    const linux = screen(relayed([`${cup(1, 1)}  - ${text}`], 80, 2), 80, 2);
+    const windows = screen(relayed([`${cup(1, 1)}  - ${claudeShown(text)}`], 80, 2, { visual: true }), 80, 2);
+    assert.ok(linux.row(1).includes(part), linux.row(1));
+    assert.equal(windows.row(1), linux.row(1));
+  }
+});
