@@ -349,7 +349,7 @@ async function tuiWindows(cmd, env) {
   }
   let host;
   try {
-    host = windows.conptyHost(env);
+    host = windows.conptyHost(env, program);
   } catch (e) {
     console.error(`rtlfix: ${e.message}; starting ${cmd[0]} without it.`);
     return runDirect(cmd, env, direct);

@@ -67,7 +67,7 @@ npm install -g --prefix ~/.local github:VahidJbrl/rtlfix
 Without `git`, install the release archive instead:
 
 ```bash
-npm install -g https://github.com/VahidJbrl/rtlfix/archive/refs/tags/v1.4.21.tar.gz
+npm install -g https://github.com/VahidJbrl/rtlfix/archive/refs/tags/v1.4.22.tar.gz
 ```
 
 **Without npm**
@@ -121,6 +121,8 @@ if ($env:TERM_PROGRAM -eq 'vscode') {
 
 The aliases are safe in scripts and pipes: when its output is not a terminal, rtlfix simply runs the program unchanged. Inside an rtlfix session, a nested `rtlfix` runs the program directly too.
 
+On Windows, VS Code names each terminal tab. A Claude Code tab shows the title Claude Code gives its window; a tab running another program through rtlfix shows that program's name followed by `(rtlfix)`, such as `qwen (rtlfix)`. To have every tab show the title its program sets, such as the title Qwen Code gives a chat, set `"terminal.integrated.tabs.title": "${sequence}"` in VS Code's settings. rtlfix passes window titles through unchanged.
+
 Piped text is handled line by line as it arrives: each line takes its own direction, colours stay on the words they belong to, and lines without right-to-left letters pass through byte for byte. On a terminal, right-to-left lines are aligned to the right; `--width <n>` wraps and aligns to n columns instead.
 
 ## How it works
@@ -136,7 +138,7 @@ screen   ◄──────  rtlfix  ◄────────────�
 - Lines that contain Persian, Arabic or Hebrew are redrawn: the [Unicode Bidirectional Algorithm](https://www.unicode.org/reports/tr9/) puts them in visual order, letters are replaced by their joined forms and drawn upright, brackets are mirrored, the paragraph is aligned to the right, and the cursor is placed at the visual insertion point. A line that is mostly Persian reads right to left even when it starts with an English word; English sentences and code keep their direction. In a Persian list, an item written in English or mostly in English, such as a name or a heading, takes the direction of the list and lines up with the Persian items around it, and the part of a right-to-left item or paragraph that wraps onto the next row stays right to left. The same holds for the choices in Claude Code's questions: when the question is Persian, every choice, including the field for your own answer, is drawn right to left, also while the mouse pointer is over it. Lists under an English heading, long English sentences and code on their own lines keep their direction. Lines are drawn before they scroll into the scrollback, so long answers read correctly there too.
 - It only changes what is displayed. What you type, the conversation history and what the model sees stay exactly as they are.
 - Window resizes, Ctrl+Z and closing the terminal are handled; when the terminal closes, the agent closes with it.
-- On macOS, rtlfix uses the `script` that comes with macOS. On Windows, a small pseudo console helper takes the place of `script`. It is written in C# and built on first use with the compiler that comes with Windows, then kept in `%LOCALAPPDATA%\rtlfix`. In VS Code, Cursor and similar editors it uses a private copy of the console host the editor ships with, which passes the agent's output through exactly as written and leaves the editor free to update itself.
+- On macOS, rtlfix uses the `script` that comes with macOS. On Windows, a small pseudo console helper takes the place of `script`. It is written in C# and built on first use with the compiler that comes with Windows, then kept in `%LOCALAPPDATA%\rtlfix`. It runs under the name of the program it hosts, such as `claude (rtlfix).exe`. In VS Code, Cursor and similar editors it uses a private copy of the console host the editor ships with, which passes the agent's output through exactly as written and leaves the editor free to update itself.
 
 Claude Code reorders right-to-left text by itself when it detects VS Code, but without joining letters or mirroring brackets, and that result cannot be reordered again reliably. So rtlfix starts Claude Code without the VS Code hint and turns the matching features back on with Claude Code's own documented settings: IDE auto-connect, synchronized output, strikethrough and hyperlinks. Settings you have chosen yourself always win.
 

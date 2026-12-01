@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.22 (2026-12-01)
+
+A terminal tab on Windows is named after the program running in it, not after rtlfix's helper.
+
+- In VS Code on Windows, a terminal tab is named after the first program under the shell, unless that program is an agent VS Code knows, such as Claude Code, which names the tab itself. Under rtlfix that first program was rtlfix's pseudo console helper, `conpty-` and twelve hex digits, so a tab running Qwen Code or any other program was named something like `conpty-4308d7692c04`. The helper now runs under the name of the program it hosts, for example `qwen (rtlfix).exe`, so the tab reads `qwen (rtlfix)`.
+- Claude Code tabs keep the title Claude Code gives them.
+- To have a tab show the title its program sets, such as the title Qwen Code gives a chat, set `"terminal.integrated.tabs.title": "${sequence}"` in VS Code's settings. rtlfix passes window titles through unchanged.
+- The helper is still built once for each version and kept in `%LOCALAPPDATA%\rtlfix`. Earlier builds are removed once no running session uses them.
+
 ## 1.4.21 (2026-11-29)
 
 A number after an English word and «،» stays with the Persian words after it.

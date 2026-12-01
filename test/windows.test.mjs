@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync, existsSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
-import { quoteArg, batchLine, commandLine, findProgram, editorConpty, privateConpty, cacheDir, conptyHost } from '../src/windows.mjs';
+import { join, dirname, basename } from 'node:path';
+import { quoteArg, batchLine, commandLine, findProgram, editorConpty, privateConpty, cacheDir, conptyHost, hostName } from '../src/windows.mjs';
 
 function tree(files) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'rtlfix-win-')));
@@ -103,11 +103,42 @@ test('the helper is kept in the local app data folder unless told otherwise', ()
   assert.equal(cacheDir({ LOCALAPPDATA: join('x', 'Local') }), join('x', 'Local', 'rtlfix'));
 });
 
+test('the helper takes the name of the program it runs, so a terminal tab names that program', () => {
+  assert.equal(hostName('C:\\Users\\me\\AppData\\Roaming\\npm\\claude.cmd'), 'claude (rtlfix).exe');
+  assert.equal(hostName('C:/tools/qwen-local.cmd'), 'qwen-local (rtlfix).exe');
+  assert.equal(hostName('C:\\Program Files\\nodejs\\node.exe'), 'node (rtlfix).exe');
+  assert.equal(hostName('python'), 'python (rtlfix).exe');
+  assert.equal(hostName('C:\\tools\\my tool!.bat'), 'mytool (rtlfix).exe');
+  assert.equal(hostName('C:\\tools\\\u0627\u0628\u0632\u0627\u0631.exe'), 'rtlfix.exe');
+  assert.equal(hostName(''), 'rtlfix.exe');
+  assert.equal(hostName(`C:\\tools\\${'a'.repeat(60)}.exe`), `${'a'.repeat(40)} (rtlfix).exe`);
+});
+
+test('the helper is built once, named after the program, and older builds are cleared away', { skip: process.platform !== 'win32' }, () => {
+  const t = tree(['conpty-0123456789ab.exe', 'host-0123456789ab/rtlfix.exe', 'console-0123456789ab/conpty.dll', 'keep.txt']);
+  try {
+    const env = { ...process.env, RTLFIX_CACHE: t.root };
+    const named = conptyHost(env, process.execPath);
+    assert.equal(basename(named), 'node (rtlfix).exe');
+    assert.equal(basename(dirname(dirname(named))), basename(t.root));
+    assert.match(basename(dirname(named)), /^host-[0-9a-f]{12}$/);
+    assert.ok(existsSync(join(dirname(named), 'rtlfix.exe')));
+    assert.ok(!existsSync(join(t.root, 'conpty-0123456789ab.exe')));
+    assert.ok(!existsSync(join(t.root, 'host-0123456789ab')));
+    assert.ok(existsSync(join(t.root, 'console-0123456789ab', 'conpty.dll')));
+    assert.ok(existsSync(join(t.root, 'keep.txt')));
+    assert.equal(conptyHost(env, process.execPath), named);
+    assert.equal(conptyHost(env), join(dirname(named), 'rtlfix.exe'));
+  } finally {
+    t.done();
+  }
+});
+
 test('the pseudo console helper builds, runs a program and passes on its exit code', { skip: process.platform !== 'win32' }, () => {
   const t = tree([]);
   try {
     const env = { ...process.env, RTLFIX_CACHE: t.root };
-    const host = conptyHost(env);
+    const host = conptyHost(env, process.execPath);
     const r = spawnSync(host, [], {
       encoding: 'utf8',
       input: '\x1b[1;1R',
@@ -117,7 +148,7 @@ test('the pseudo console helper builds, runs a program and passes on its exit co
     assert.equal(r.status, 3, r.stderr);
     assert.match(r.stdout, /^rtlfix-conpty \d+ \d+ \d+ \d+ [01]\n/);
     assert.match(r.stdout, /rtlfix-ok/);
-    assert.equal(conptyHost(env), host);
+    assert.equal(conptyHost(env, process.execPath), host);
   } finally {
     t.done();
   }

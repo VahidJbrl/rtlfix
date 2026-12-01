@@ -1,5 +1,5 @@
 import { existsSync, statSync, readFileSync, readdirSync, mkdirSync, writeFileSync, renameSync, rmSync, copyFileSync } from 'node:fs';
-import { join, extname, dirname } from 'node:path';
+import { join, extname, dirname, win32 } from 'node:path';
 import { homedir, release } from 'node:os';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -82,17 +82,33 @@ export function cacheDir(env = process.env) {
   return envGet(env, 'RTLFIX_CACHE') || join(envGet(env, 'LOCALAPPDATA') || join(homedir(), 'AppData', 'Local'), 'rtlfix');
 }
 
-export function conptyHost(env = process.env) {
+export function hostName(program) {
+  const file = String(program || '');
+  const stem = win32.basename(file, win32.extname(file)).replace(/[^A-Za-z0-9._-]/g, '').replace(/^[.-]+/, '').slice(0, 40);
+  return stem ? `${stem} (rtlfix).exe` : 'rtlfix.exe';
+}
+
+export function conptyHost(env = process.env, program = '') {
   const source = readFileSync(SOURCE);
   const hash = createHash('sha256').update(source).digest('hex').slice(0, 12);
   const dir = cacheDir(env);
-  const exe = join(dir, `conpty-${hash}.exe`);
-  if (!existsSync(exe)) build(source, dir, exe, env);
+  const home = join(dir, `host-${hash}`);
+  const built = join(home, 'rtlfix.exe');
+  if (!existsSync(built)) build(source, home, built, env);
   for (const name of readdirSync(dir)) {
-    if (!/^conpty-[0-9a-f]{12}\.exe$/.test(name) || join(dir, name) === exe) continue;
-    try { rmSync(join(dir, name), { force: true }); } catch { }
+    if (!/^(conpty-[0-9a-f]{12}\.exe|host-[0-9a-f]{12})$/.test(name) || join(dir, name) === home) continue;
+    try { rmSync(join(dir, name), { recursive: true, force: true }); } catch { }
   }
-  return exe;
+  const exe = join(home, hostName(program));
+  if (existsSync(exe)) return exe;
+  const tmp = `${built.slice(0, -4)}-${process.pid}.tmp`;
+  try {
+    copyFileSync(built, tmp);
+    renameSync(tmp, exe);
+  } catch {
+    rmSync(tmp, { force: true });
+  }
+  return existsSync(exe) ? exe : built;
 }
 
 function build(source, dir, exe, env) {
