@@ -55,6 +55,12 @@ export function isRtlLetter(cp) {
   return c === R || c === AL;
 }
 
+export function needsLtrMark(cp) {
+  if (cp < 0x0590) return false;
+  const c = lookup(cp);
+  return c === R || c === AL || c === AN;
+}
+
 const MIRRORS = new Map();
 for (let k = 0; k < MIRROR.length; k += 2) MIRRORS.set(MIRROR[k], MIRROR[k + 1]);
 

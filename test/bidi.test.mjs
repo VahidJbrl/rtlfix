@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  reorderLine, resolveLevels, resolveClasses, bidiClass, isRtlLetter, paragraphLevel, mirrorOf, fromVisual, visualOrder, leansRtl,
+  reorderLine, resolveLevels, resolveClasses, bidiClass, isRtlLetter, needsLtrMark, paragraphLevel, mirrorOf, fromVisual, visualOrder, leansRtl,
   R, AL, L, EN, AN, ON, BN, CLASS_NAMES,
 } from '../src/bidi.mjs';
 
@@ -137,4 +137,9 @@ test('a Persian line that starts with an English word leans right to left, Engli
   const lean = (s) => leansRtl([...s].map((c) => c.codePointAt(0)));
   for (const s of ['Python یک زبان ساده است', 'Node 18 برای Linux Mint الان Stable است.', 'VS Code ممکن است کند شود:']) assert.ok(lean(s), s);
   for (const s of ['The word for hello is سلام', 'Hello سلام world', 'print("سلام دنیا")', 'x = 1  # مقدار اولیه']) assert.ok(!lean(s), s);
+});
+
+test('right-to-left letters and Arabic digits need a left-to-right mark to keep their drawn order, nothing else does', () => {
+  for (const cp of [0x05d0, 0x0627, 0x06cc, 0xfeb3, 0xfefb, 0x0661]) assert.ok(needsLtrMark(cp), cp.toString(16));
+  for (const cp of [0x41, 0x31, 0x06f1, 0x20, 0x28, 0x064b, 0x060c, 0x200c, 0x2502]) assert.ok(!needsLtrMark(cp), cp.toString(16));
 });

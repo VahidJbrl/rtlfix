@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
-import { visualText, wrapLine, wrapText, lineWidth } from '../src/text.mjs';
+import { visualText, wrapLine, wrapText, lineWidth, transformLine, takesLtrMarks } from '../src/text.mjs';
 import { preShapeArabic } from '../src/shaping.mjs';
 
 const BIN = join(dirname(dirname(fileURLToPath(import.meta.url))), 'bin', 'rtlfix.cjs');
@@ -106,4 +106,22 @@ test('cli: a reader that stops early ends the output quietly', { skip: process.p
   const head = spawnSync('sh', ['-c', `yes 'سلام دنیا' | head -50000 | "${process.execPath}" "${BIN}" | head -1`], { encoding: 'utf8' });
   assert.equal(head.stderr, '');
   assert.equal(head.stdout, `${vis('دنیا')} ${vis('سلام')}\n`);
+});
+
+test('for a terminal, each right-to-left letter is followed by a left-to-right mark and nothing else changes', () => {
+  const line = 'سلام (نسخه 2.0) config.py';
+  const plain = transformLine(line).text;
+  const marked = transformLine(line, { ltrMarks: true }).text;
+  const rtl = (c) => /[\u0600-\u06ef\ufb50-\ufdff\ufe70-\ufefe]/.test(c);
+  assert.equal(marked, [...plain].map((c) => (rtl(c) ? c + '\u200e' : c)).join(''));
+  assert.ok([...plain].some(rtl));
+  assert.equal(transformLine(line, { ltrMarks: true, mode: 'logical' }).text, transformLine(line, { mode: 'logical' }).text);
+});
+
+test('left-to-right marks are used outside Windows and WSL, where no Windows console redraws the lines', () => {
+  assert.equal(takesLtrMarks('linux', {}, '6.8.0-45-generic'), true);
+  assert.equal(takesLtrMarks('darwin', {}, '24.1.0'), true);
+  assert.equal(takesLtrMarks('win32', {}, '10.0.26200'), false);
+  assert.equal(takesLtrMarks('linux', { WSL_DISTRO_NAME: 'Ubuntu' }, '6.6.87.2-microsoft-standard-WSL2'), false);
+  assert.equal(takesLtrMarks('linux', {}, '5.15.167.4-microsoft-standard-WSL2'), false);
 });

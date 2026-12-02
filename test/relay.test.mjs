@@ -8,7 +8,7 @@ const ESC = '\x1b';
 const cup = (y, x) => `${ESC}[${y};${x}H`;
 const frame = (body) => `${ESC}[?2026h${ESC}[?25l${body}${ESC}[?25h${ESC}[?2026l`;
 const joined = (word) => [...preShapeArabic(word)].reverse().join('');
-const text = (row) => row.ch.filter((c) => c !== '').join('').trimEnd();
+const text = (row) => row.ch.filter((c) => c !== '').join('').replace(/\u200e/g, '').trimEnd();
 
 class Terminal extends Relay {
   constructor(cols, rows, cursor) {
@@ -330,7 +330,7 @@ test('Persian letters are drawn upright where the program asks for italic, and k
     const row = t.term.scr[0];
     let seen = 0;
     for (let x = 0; x < 40; x++) {
-      const c = row.ch[x];
+      const c = row.ch[x].replace(/\u200e/g, '');
       if (c === '' || c === ' ') continue;
       if (persian.has(c)) seen++;
       assert.equal(Boolean(row.at[x].st.i), !persian.has(c), c);
@@ -896,4 +896,30 @@ test('a number after an English word and a Persian comma stays with the Persian 
     assert.ok(linux.row(1).includes(part), linux.row(1));
     assert.equal(windows.row(1), linux.row(1));
   }
+});
+
+test('where the terminal takes them, each right-to-left glyph is sent with a left-to-right mark after it and nothing else changes', () => {
+  const input = `${cup(1, 1)}سلام 12 ok (پوشه)`;
+  const out = relayed([input], 30, 2, { ltrMarks: true }).toString('utf8');
+  const marked = (word) => [...joined(word)].map((c) => `${c}\u200e`).join('');
+  assert.ok(out.includes(marked('سلام')), JSON.stringify(out));
+  assert.ok(out.includes(marked('پوشه')), JSON.stringify(out));
+  assert.ok(!/[0-9a-z()\s]\u200e/.test(out), JSON.stringify(out));
+  const plain = relayed([input], 30, 2).toString('utf8');
+  assert.ok(!plain.includes('\u200e'));
+  assert.equal(out.replace(/\u200e/g, ''), plain);
+  assert.equal(screen(out, 30, 2).row(1), screen(plain, 30, 2).row(1));
+});
+
+test('where the console counts each mark as a column, a row that would pass the width is sent without its marks', () => {
+  const mark = '\u064b';
+  const rtl = `${cup(1, 1)}مثلا${mark} خوب است`;
+  const kept = relayed([rtl], 30, 2).toString('utf8');
+  const bare = relayed([rtl], 30, 2, { stripOverflowMarks: true }).toString('utf8');
+  assert.ok(kept.includes(mark));
+  assert.ok(!bare.includes(mark));
+  assert.equal(screen(bare, 30, 2).row(1), screen(kept, 30, 2).row(1).split(mark).join(''));
+  const short = `${cup(1, 1)}cafe\u0301 ok`;
+  assert.ok(relayed([short], 30, 2, { stripOverflowMarks: true }).toString('utf8').includes('\u0301'));
+  assert.ok(relayed([rtl], 30, 2, { stripOverflowMarks: true, markCells: true }).toString('utf8').includes(mark));
 });

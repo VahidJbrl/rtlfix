@@ -1,4 +1,5 @@
-import { isRtlLetter, paragraphLevel, resolveLevels, visualOrder, mirrorOf, leansRtl } from './bidi.mjs';
+import { release } from 'node:os';
+import { isRtlLetter, needsLtrMark, paragraphLevel, resolveLevels, visualOrder, mirrorOf, leansRtl } from './bidi.mjs';
 import { shapeCps, isArabic } from './shaping.mjs';
 import { cpWidth } from './width.mjs';
 
@@ -74,7 +75,7 @@ export function tokenize(line, state) {
   return { cells, other };
 }
 
-function render(cells, order, glyph) {
+function render(cells, order, glyph, ltrMarks = false) {
   let s = '';
   let cur = '';
   let link = '';
@@ -95,6 +96,7 @@ function render(cells, order, glyph) {
       styled = true;
     }
     s += g;
+    if (ltrMarks && needsLtrMark(g.codePointAt(0))) s += '\u200e';
   }
   if (link) s += '\x1b]8;;\x1b\\';
   return { s, styled };
@@ -119,6 +121,10 @@ function shapeCells(cells) {
   });
 }
 
+export function takesLtrMarks(platform = process.platform, env = process.env, kernel = release()) {
+  return platform !== 'win32' && !env.WSL_DISTRO_NAME && !env.WSL_INTEROP && !/microsoft/i.test(kernel);
+}
+
 export function lineWidth(text) {
   let w = 0;
   for (const ch of text.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[ -/]*[0-~])/g, '')) {
@@ -128,7 +134,7 @@ export function lineWidth(text) {
   return w;
 }
 
-export function transformLine(line, { mode = 'visual', state = newState(), level = null, align = 0 } = {}) {
+export function transformLine(line, { mode = 'visual', state = newState(), level = null, align = 0, ltrMarks = false } = {}) {
   const cr = line.endsWith('\r');
   const body = cr ? line.slice(0, -1) : line;
   const before = { ...state };
@@ -154,7 +160,7 @@ export function transformLine(line, { mode = 'visual', state = newState(), level
       }
     }
   }
-  const { s, styled } = render(cells, order, glyph);
+  const { s, styled } = render(cells, order, glyph, ltrMarks && mode !== 'logical');
   let text = other + s;
   if (styled || before.sgr || state.sgr) text += '\x1b[0m' + state.sgr;
   if (state.link) text += state.link;

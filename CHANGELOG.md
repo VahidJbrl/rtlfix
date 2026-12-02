@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.23 (2026-12-02)
+
+Persian stays readable when VS Code draws its terminal without the GPU, and on Windows a line with marks no longer moves the lines below it.
+
+- VS Code normally draws its terminal on the GPU, cell by cell. When GPU drawing is turned off, or VS Code drops it after losing the GPU, for example when a laptop wakes from sleep, it draws the terminal as web text instead, and the browser reverses every Persian word on its own, so `سلام` reads `مالس`. On Linux and macOS, rtlfix now sends an invisible left-to-right mark after each right-to-left character, which keeps every word in place either way. Nothing else on screen changes, and text mode does the same when it writes to a terminal.
+- On Windows, the console between rtlfix and VS Code redraws each line itself and does not take such marks well, so rtlfix does not send them there. When the agent runs on Windows, keep VS Code's terminal on the GPU with `"terminal.integrated.gpuAcceleration": "on"`; for a Windows machine you open with Remote-SSH, put it in that machine's Remote settings.
+- On Windows, in VS Code's terminal, a right-aligned Persian line that reached the right edge and held a mark, such as the tanvin in «مثلاً», made VS Code's console lose a line: everything below it was drawn one row too high, and a blank line seemed to vanish. That console counts each mark as a column when it redraws a line. rtlfix now draws such a line without its marks, so the screen stays in place. Lines with room for their marks keep them.
+
 ## 1.4.22 (2026-12-01)
 
 A terminal tab on Windows is named after the program running in it, not after rtlfix's helper.

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { constants } from 'node:os';
 import { isatty } from 'node:tty';
 import { Relay, logicalText } from './relay.mjs';
+import { takesLtrMarks } from './text.mjs';
 
 const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
@@ -153,8 +154,8 @@ function fixClipboard(from, to) {
   } catch { }
 }
 
-function pipeRelay(child, { cursor, hello = false, filter = null, visual = false, markCells = false, onTty = null, onStop = null } = {}) {
-  let relay = hello ? null : new Relay({ cols: process.stdout.columns, rows: process.stdout.rows, cursor, visual });
+function pipeRelay(child, { cursor, hello = false, filter = null, visual = false, markCells = false, ltrMarks = false, stripOverflowMarks = false, onTty = null, onStop = null } = {}) {
+  let relay = hello ? null : new Relay({ cols: process.stdout.columns, rows: process.stdout.rows, cursor, visual, ltrMarks, stripOverflowMarks });
   let head = Buffer.alloc(0);
   let tail = Buffer.alloc(0);
   let failed = false;
@@ -282,6 +283,8 @@ function pipeRelay(child, { cursor, hello = false, filter = null, visual = false
         cursor: m ? [Number(m[1]), Number(m[2])] : null,
         visual,
         markCells: m && m[5] ? m[5] === '1' : markCells,
+        ltrMarks,
+        stripOverflowMarks,
       });
       chunk = m ? head.subarray(nl + 1) : head;
       head = null;
@@ -363,7 +366,7 @@ async function tuiWindows(cmd, env) {
     console.error(`rtlfix: cannot start the pseudo console helper (${e.message}).`);
     process.exit(1);
   });
-  const io = pipeRelay(child, { hello: true, visual: isClaude(cmd), markCells: true });
+  const io = pipeRelay(child, { hello: true, visual: isClaude(cmd), markCells: true, stripOverflowMarks: true });
   process.stdout.on('error', () => child.kill());
   for (const sig of ['SIGINT', 'SIGBREAK', 'SIGHUP', 'SIGTERM']) process.on(sig, () => child.kill());
   child.on('close', (code) => {
@@ -444,6 +447,7 @@ export function tuiMain(argv) {
   let leader = 0;
   const io = pipeRelay(child, {
     cursor,
+    ltrMarks: takesLtrMarks(),
     onTty: (path, pid) => { tty = path; leader = pid; },
     onStop: () => {
       if (saved) {

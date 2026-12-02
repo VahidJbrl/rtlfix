@@ -117,7 +117,7 @@ test('in a terminal the program gets its own pseudo-terminal and Persian is draw
   const r = await inPty(`stty rows 24 cols 80; "${process.execPath}" "${BIN}" tui sh -c 'stty size; printf "%s\\n" "$RTLFIX_TEST"; exit 3'`);
   assert.equal(r.status, 3, `${r.stderr}\n${r.stdout}`);
   assert.match(r.stdout, /24 80/);
-  assert.ok(r.stdout.includes([...preShapeArabic('سلام')].reverse().join('')), r.stdout);
+  assert.ok(r.stdout.includes([...preShapeArabic('سلام')].reverse().map((c) => `${c}\u200e`).join('')), r.stdout);
   assert.ok(!r.stdout.includes('rtlfix;tty'));
 });
 

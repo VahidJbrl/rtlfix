@@ -67,7 +67,7 @@ npm install -g --prefix ~/.local github:VahidJbrl/rtlfix
 Without `git`, install the release archive instead:
 
 ```bash
-npm install -g https://github.com/VahidJbrl/rtlfix/archive/refs/tags/v1.4.22.tar.gz
+npm install -g https://github.com/VahidJbrl/rtlfix/archive/refs/tags/v1.4.23.tar.gz
 ```
 
 **Without npm**
@@ -138,6 +138,7 @@ screen   ◄──────  rtlfix  ◄────────────�
 - Lines that contain Persian, Arabic or Hebrew are redrawn: the [Unicode Bidirectional Algorithm](https://www.unicode.org/reports/tr9/) puts them in visual order, letters are replaced by their joined forms and drawn upright, brackets are mirrored, the paragraph is aligned to the right, and the cursor is placed at the visual insertion point. A line that is mostly Persian reads right to left even when it starts with an English word; English sentences and code keep their direction. In a Persian list, an item written in English or mostly in English, such as a name or a heading, takes the direction of the list and lines up with the Persian items around it, and the part of a right-to-left item or paragraph that wraps onto the next row stays right to left. The same holds for the choices in Claude Code's questions: when the question is Persian, every choice, including the field for your own answer, is drawn right to left, also while the mouse pointer is over it. Lists under an English heading, long English sentences and code on their own lines keep their direction. Lines are drawn before they scroll into the scrollback, so long answers read correctly there too.
 - It only changes what is displayed. What you type, the conversation history and what the model sees stay exactly as they are.
 - Window resizes, Ctrl+Z and closing the terminal are handled; when the terminal closes, the agent closes with it.
+- On Linux and macOS, each right-to-left character is sent with an invisible left-to-right mark after it, so a line keeps the order rtlfix drew it in even where the terminal hands whole words to a text engine, as VS Code does when it draws its terminal without the GPU.
 - On macOS, rtlfix uses the `script` that comes with macOS. On Windows, a small pseudo console helper takes the place of `script`. It is written in C# and built on first use with the compiler that comes with Windows, then kept in `%LOCALAPPDATA%\rtlfix`. It runs under the name of the program it hosts, such as `claude (rtlfix).exe`. In VS Code, Cursor and similar editors it uses a private copy of the console host the editor ships with, which passes the agent's output through exactly as written and leaves the editor free to update itself.
 
 Claude Code reorders right-to-left text by itself when it detects VS Code, but without joining letters or mirroring brackets, and that result cannot be reordered again reliably. So rtlfix starts Claude Code without the VS Code hint and turns the matching features back on with Claude Code's own documented settings: IDE auto-connect, synchronized output, strikethrough and hyperlinks. Settings you have chosen yourself always win.
@@ -150,6 +151,9 @@ The bidirectional algorithm passes all 862,000 cases of Unicode's official confo
 
 **The text looks reversed with rtlfix.**
 Your terminal already handles right-to-left text (for example GNOME Terminal or Konsole). Run your agent directly there. `rtlfix demo` tells you which case you are in.
+
+**In VS Code every Persian word reads backwards, letter by letter.**
+VS Code is drawing its terminal without the GPU: `terminal.integrated.gpuAcceleration` is `off`, or VS Code turned GPU drawing off after losing the GPU, for example when a laptop woke from sleep. On Linux and macOS rtlfix handles this by itself. When the agent runs on Windows, set `"terminal.integrated.gpuAcceleration": "on"` in VS Code's settings; for a Windows machine you open with Remote-SSH, set it in that machine's Remote settings (`Preferences: Open Remote Settings`). Open terminals switch over at once.
 
 **Persian letters show up as empty boxes.**
 The terminal's font has no Arabic glyphs. Add a font that has them, for example DejaVu Sans Mono or Vazir Code, to `terminal.integrated.fontFamily` in VS Code.
@@ -173,6 +177,7 @@ No. rtlfix only rewrites the bytes on their way to your screen.
 - Tables keep their left-to-right column order; the text inside each cell is laid out right to left.
 - On Windows, Claude Code has already reordered each line by the time rtlfix sees it, and rtlfix works the original order back out. A few short lines look exactly the same either way, such as `Hello سلام`; for those rtlfix goes by what the line held a moment before, so typing works, but a line that appears all at once can still come out the other way round.
 - On Windows, when the terminal itself runs on the console built into Windows, that console gives marks such as the tanvin in «مثلاً» a column of their own. rtlfix leaves room for them, so right-aligned lines with such marks end a few columns short of the edge.
+- On Windows, in VS Code's terminal, a line that reaches the right edge is drawn without marks such as the tanvin in «مثلاً», because VS Code's console counts each mark as a column when it redraws a line and would otherwise lose a line below it.
 - Outside VS Code and similar editors, for example in Windows Terminal, rtlfix uses the console host built into Windows. That console counts the Persian half-space (ZWNJ) as a column, which can shift parts of Claude Code's screen when an answer contains half-spaces.
 
 ## Development

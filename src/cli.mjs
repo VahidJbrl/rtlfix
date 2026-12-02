@@ -1,7 +1,7 @@
 import { readFileSync, existsSync, statSync, realpathSync } from 'node:fs';
 import { join, delimiter } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { transformLine, wrapLine, newState, hasRtl } from './text.mjs';
+import { transformLine, wrapLine, newState, hasRtl, takesLtrMarks } from './text.mjs';
 
 const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
@@ -33,8 +33,10 @@ Setup without npm
 
 const SAMPLE = 'سلام! فایل config.py را بررسی کن (نسخه 2.0)';
 
+const ltrMarks = () => Boolean(process.stdout.isTTY) && takesLtrMarks();
+
 function demo() {
-  const after = transformLine(SAMPLE).text;
+  const after = transformLine(SAMPLE, { ltrMarks: ltrMarks() }).text;
   console.log(`
   The same sentence, as programs print it and as rtlfix draws it:
 
@@ -102,16 +104,17 @@ function makeWriter() {
 function lineTransformer(opts) {
   const state = newState();
   const align = opts.width > 0 ? opts.width : process.stdout.isTTY && opts.mode !== 'logical' ? Math.max(0, (process.stdout.columns || 0) - 1) : 0;
+  const marks = ltrMarks();
   return (line) => {
     if (opts.width > 0) {
       let level = null;
       return wrapLine(line, opts.width).map((piece) => {
-        const r = transformLine(piece, { mode: opts.mode, state, level, align });
+        const r = transformLine(piece, { mode: opts.mode, state, level, align, ltrMarks: marks });
         if (r.level !== null) level = r.level;
         return r.text;
       }).join('\n');
     }
-    return transformLine(line, { mode: opts.mode, state, align }).text;
+    return transformLine(line, { mode: opts.mode, state, align, ltrMarks: marks }).text;
   };
 }
 

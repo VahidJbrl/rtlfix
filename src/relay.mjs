@@ -1,5 +1,5 @@
 import {
-  bidiClass, isRtlLetter, resolveLevels, visualOrder, mirrorOf, paragraphLevel, bracketType, fromVisual, leansRtl,
+  bidiClass, isRtlLetter, needsLtrMark, resolveLevels, visualOrder, mirrorOf, paragraphLevel, bracketType, fromVisual, leansRtl,
   L, R, AL, EN, ET, ES, AN, ON,
 } from './bidi.mjs';
 import { shapeCps, isArabic } from './shaping.mjs';
@@ -290,9 +290,11 @@ const PASS = true;
 const DROP = false;
 
 export class Relay {
-  constructor({ cols = 80, rows = 24, cursor, visual = false, markCells = false } = {}) {
+  constructor({ cols = 80, rows = 24, cursor, visual = false, markCells = false, ltrMarks = false, stripOverflowMarks = false } = {}) {
     this.visual = visual;
     this.markCells = markCells;
+    this.ltrMarks = ltrMarks;
+    this.stripOverflowMarks = stripOverflowMarks && !markCells;
     this.cols = cols;
     this.rows = rows;
     this.decoder = new Utf8Decoder();
@@ -1707,7 +1709,7 @@ export class Relay {
       at = row.at.slice();
       this._mark(y, at, null);
     }
-    const [cells, end] = emitCells(row.ch, at, this.cols);
+    const [cells, end] = emitCells(row.ch, at, this.cols, this.ltrMarks, this.stripOverflowMarks);
     row.tlen = end;
     return this._goto(y, 0) + cells;
   }
@@ -1831,7 +1833,7 @@ export class Relay {
     row.lch = maps.lch;
     row.cmapX = cursorX;
     if (this.sel) this._mark(y, dat, lmap);
-    const [cells, end] = emitCells(dch, dat, cols);
+    const [cells, end] = emitCells(dch, dat, cols, this.ltrMarks, this.stripOverflowMarks);
     row.tlen = end;
     return this._goto(y, 0) + cells;
   }
@@ -2506,9 +2508,21 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
   }
 }
 
-function emitCells(ch, at, cols) {
+function countedColumns(ch, end, cols) {
+  let n = 0;
+  for (let x = 0; x < end; x++) {
+    const c = ch[x];
+    if (c === '') continue;
+    const cw = cpWidth(c.codePointAt(0));
+    n += cw === 0 || (cw === 2 && x === cols - 1) ? 1 : cw + [...c].length - 1;
+  }
+  return n;
+}
+
+function emitCells(ch, at, cols, ltrMarks = false, stripOverflowMarks = false) {
   let end = cols;
   while (end > 0 && blankCell(ch[end - 1], at[end - 1]) && at[end - 1] === DEFAULT_ATTR) end--;
+  const bare = stripOverflowMarks && countedColumns(ch, end, cols) > cols;
   let s = '';
   let cur = null;
   let link = null;
@@ -2528,7 +2542,9 @@ function emitCells(ch, at, cols) {
     }
     const cw = cpWidth(c.codePointAt(0));
     if (cw === 0 || (cw === 2 && x === cols - 1)) c = ' ';
+    else if (bare) c = String.fromCodePoint(c.codePointAt(0));
     s += c;
+    if (ltrMarks && needsLtrMark(c.codePointAt(0))) s += '\u200e';
     if (x + 2 < cols && ch[x + 1] === '') s += `\x1b[${x + 3}G`;
   }
   if (link) s += '\x1b]8;;\x1b\\';
