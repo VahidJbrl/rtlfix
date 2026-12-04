@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, realpathSync, utimesSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, realpathSync, utimesSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Transcript, signature, shape, textsOf } from '../src/transcript.mjs';
@@ -108,4 +108,109 @@ test('without a session record, the session files written since rtlfix started a
   } finally {
     s.done();
   }
+});
+
+const filler = (n) => line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: 'x'.repeat(n) }] } });
+
+test('an answer from earlier in a long session is found as rtlfix reads back through the file', () => {
+  const s = setup();
+  try {
+    const since = Date.now();
+    mkdirSync(join(s.cfg, 'sessions'));
+    writeFileSync(join(s.cfg, 'sessions', '31.json'), JSON.stringify({ pid: 31, sessionId: 'long-1', cwd: s.cwd, startedAt: since }));
+    const file = join(s.dir, 'long-1.jsonl');
+    writeFileSync(file, answer('پاسخ قدیمی درباره نصب برنامه روی سرور اول.'));
+    for (let k = 0; k < 12; k++) appendFileSync(file, filler(1024 * 1024));
+    appendFileSync(file, answer('پاسخ تازه درباره همان برنامه.'));
+    let now = since;
+    const t = new Transcript({ cwd: s.cwd, env: s.env, since, clock: () => now });
+    assert.equal(t.refresh(), true);
+    assert.equal(t.knows('پاسخ تازه درباره همان برنامه'), 2);
+    assert.equal(t.knows('پاسخ قدیمی درباره نصب برنامه'), 0);
+    let told = 0;
+    for (let k = 0; k < 6; k++) {
+      now += 1000;
+      if (t.refresh()) told++;
+    }
+    assert.equal(told, 1);
+    assert.equal(t.knows('پاسخ قدیمی درباره نصب برنامه'), 2);
+    assert.equal(t.knows('پاسخ قدیمی درباره نصب برنامه، روی سرور اول'), 1);
+  } finally {
+    s.done();
+  }
+});
+
+test('a line too long to read back is skipped, and the answers around it are still found', () => {
+  const s = setup();
+  try {
+    const since = Date.now();
+    const file = join(s.dir, 'long-2.jsonl');
+    writeFileSync(file, answer('نخستین پاسخ این گفتگو درباره تنظیمات است.'));
+    appendFileSync(file, line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: 'گزارش بسیار بلند '.repeat(200000) }] } }));
+    appendFileSync(file, answer('دومین پاسخ این گفتگو درباره پشتیبان\u200cگیری است.'));
+    for (let k = 0; k < 5; k++) appendFileSync(file, filler(1024 * 1024));
+    appendFileSync(file, answer('آخرین پاسخ این گفتگو.'));
+    let now = since;
+    const t = new Transcript({ cwd: s.cwd, env: s.env, since, clock: () => now });
+    t.refresh();
+    for (let k = 0; k < 8; k++) {
+      now += 1000;
+      t.refresh();
+    }
+    assert.equal(t.knows('آخرین پاسخ این گفتگو'), 2);
+    assert.equal(t.knows('دومین پاسخ این گفتگو درباره پشتیبان'), 2);
+    assert.equal(t.knows('نخستین پاسخ این گفتگو درباره تنظیمات'), 2);
+    assert.equal(t.knows('گزارش بسیار بلند گزارش بسیار بلند'), 0);
+  } finally {
+    s.done();
+  }
+});
+
+test('the line that the last four megabytes of the file start inside is read whole', () => {
+  const s = setup();
+  try {
+    const since = Date.now();
+    const file = join(s.dir, 'long-3.jsonl');
+    const cut = answer('این پاسخ درست روی مرز خواندن فایل نوشته شده و باید کامل خوانده شود. '.repeat(40));
+    const last = answer('پاسخ پایانی همین گفتگو.');
+    const MB = 1024 * 1024;
+    let rest = 4 * MB - Math.floor(cut.length / 2) - Buffer.byteLength(last);
+    writeFileSync(file, filler(MB));
+    appendFileSync(file, cut);
+    const over = Buffer.byteLength(filler(0));
+    while (rest > 0) {
+      const n = Math.min(MB, rest) - over;
+      appendFileSync(file, filler(n));
+      rest -= n + over;
+    }
+    appendFileSync(file, last);
+    const edge = statSync(file).size - 4 * MB;
+    const head = Buffer.byteLength(filler(MB));
+    assert.ok(edge > head + 1000 && edge < head + Buffer.byteLength(cut) - 1000);
+    let now = since;
+    const t = new Transcript({ cwd: s.cwd, env: s.env, since, clock: () => now });
+    for (let k = 0; k < 3; k++) {
+      now += 1000;
+      t.refresh();
+    }
+    assert.equal(t.knows('این پاسخ درست روی مرز خواندن فایل'), 2);
+    assert.equal(t.knows('پاسخ پایانی همین گفتگو'), 2);
+  } finally {
+    s.done();
+  }
+});
+
+test('read back from earlier in a session, thinking and tool text keep only their start, and an answer is kept whole', () => {
+  const entry = {
+    type: 'assistant',
+    message: {
+      content: [
+        { type: 'thinking', thinking: 'فکر '.repeat(20) },
+        { type: 'text', text: 'پاسخ '.repeat(20) },
+        { type: 'tool_use', name: 'Write', input: { file_path: 'a.txt', content: 'متن '.repeat(20) } },
+      ],
+    },
+  };
+  assert.deepEqual(textsOf(entry, 12).map((t) => t.length), [12, 100, 5, 12]);
+  assert.deepEqual(textsOf(entry).map((t) => t.length), [80, 100, 5, 80]);
 });

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.27 (2026-12-04)
+
+On Windows, lines of answers from earlier in a long or resumed conversation are drawn in order too.
+
+- Since 1.4.24, rtlfix checks each line on Windows against Claude Code's session file, but it read only the last four megabytes of that file. A conversation with long tool output can grow to hundreds of megabytes, so the lines of an earlier answer, for example after `claude --resume` or when you scroll back, were judged by the line alone, and a line that ends with an English date, such as `... اعتبار این کارت تا June 14, 2026`, could show the date at its start. rtlfix now also reads the rest of the file in the background, newest part first, and keeps the right-to-left text it finds there, up to about three million letters for each file.
+- Only lines that hold right-to-left text are read, a single line over two megabytes is skipped, and tool calls, tool output and thinking count only by their first 4,000 characters. Reading back through a 400 MB session took about one second of work in total, spread over half a minute.
+- Looking up a line stays fast: a compact index rejects most lines that are not in the file within microseconds, and a line that was found stays found when Claude Code saves again.
+- A Claude Code window started before a new version of rtlfix was installed keeps the version it started with. Restart it, for example with `claude --resume`, to use the new one.
+
 ## 1.4.26 (2026-12-04)
 
 A Persian tab title reads in order.

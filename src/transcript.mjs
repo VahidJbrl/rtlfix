@@ -5,9 +5,19 @@ import { homedir } from 'node:os';
 const TAIL = 4 * 1024 * 1024;
 const STEP = 8 * 1024 * 1024;
 const KEEP = 3 * 1024 * 1024;
+const BACK = 4 * 1024 * 1024;
+const LONG = 2 * 1024 * 1024;
+const PAST = 3 * 1024 * 1024;
+const CAP = 4000;
 const SHORTEST = 8;
 const SCAN = 2000;
 const SLACK = 2000;
+const QUIET = 1000;
+const RTL_BYTES = [0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xdb];
+const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+const GRAM = 8;
+const BITS = 1 << 25;
+const MEMO = 20000;
 
 export function signature(text) {
   return String(text).replace(/\]\([^)\s]*\)/g, ']').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
@@ -30,7 +40,7 @@ function collect(value, out, depth = 0) {
   }
 }
 
-export function textsOf(entry) {
+export function textsOf(entry, cap = Infinity) {
   const out = [];
   if (!entry || typeof entry !== 'object') return out;
   if (typeof entry.summary === 'string') out.push(entry.summary);
@@ -40,6 +50,7 @@ export function textsOf(entry) {
   } else if (Array.isArray(content)) {
     for (const block of content) {
       if (!block || typeof block !== 'object') continue;
+      const from = out.length;
       if (block.type === 'text') collect(block.text, out);
       else if (block.type === 'thinking') collect(block.thinking, out);
       else if (block.type === 'tool_use') collect(block.input, out);
@@ -47,9 +58,64 @@ export function textsOf(entry) {
         if (typeof block.content === 'string') out.push(block.content);
         else if (Array.isArray(block.content)) for (const part of block.content) if (part && part.type === 'text') collect(part.text, out);
       }
+      if (block.type !== 'text') for (let k = from; k < out.length; k++) if (out[k].length > cap) out[k] = out[k].slice(0, cap);
     }
   }
   return out;
+}
+
+const hashOf = (s) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return h >>> 0;
+};
+
+const rtlBytes = (line) => RTL_BYTES.some((b) => line.includes(b));
+
+const mix = (h) => {
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return (h ^ (h >>> 16)) >>> 0;
+};
+
+class Grams {
+  constructor() {
+    this.bits = null;
+    this.top = 1;
+    for (let k = 1; k < GRAM; k++) this.top = Math.imul(this.top, 31);
+  }
+
+  _each(s, visit) {
+    let h = 0;
+    for (let i = 0; i < s.length; i++) {
+      if (i >= GRAM) h = (h - Math.imul(s.charCodeAt(i - GRAM), this.top)) | 0;
+      h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0;
+      if (i >= GRAM - 1 && !visit(mix(h), mix(h ^ 0x9e3779b9))) return false;
+    }
+    return true;
+  }
+
+  add(s) {
+    if (!this.bits) this.bits = new Uint32Array(BITS >>> 5);
+    const bits = this.bits;
+    this._each(s, (a, b) => {
+      a &= BITS - 1;
+      b &= BITS - 1;
+      bits[a >>> 5] |= 1 << (a & 31);
+      bits[b >>> 5] |= 1 << (b & 31);
+      return true;
+    });
+  }
+
+  has(s) {
+    const bits = this.bits;
+    if (!bits) return false;
+    return this._each(s, (a, b) => {
+      a &= BITS - 1;
+      b &= BITS - 1;
+      return (bits[a >>> 5] & (1 << (a & 31))) !== 0 && (bits[b >>> 5] & (1 << (b & 31))) !== 0;
+    });
+  }
 }
 
 const trim = (s) => {
@@ -79,6 +145,9 @@ export class Transcript {
     this.version = 0;
     this.memo = new Map();
     this.scanned = -Infinity;
+    this.pending = false;
+    this.told = -Infinity;
+    this.grams = new Grams();
   }
 
   _ids() {
@@ -102,7 +171,11 @@ export class Transcript {
     let size;
     try { size = statSync(file).size; } catch { return; }
     const offset = Math.max(0, size - TAIL);
-    this.files.set(file, { offset, rest: Buffer.alloc(0), skip: offset > 0, sig: '', form: '' });
+    this.files.set(file, { offset, rest: Buffer.alloc(0), skip: offset > 0, sig: '', form: '', ...this._fresh() });
+  }
+
+  _fresh() {
+    return { back: 0, hrest: Buffer.alloc(0), hbig: false, hsig: '', hform: '', seen: new Set() };
   }
 
   _scan() {
@@ -131,6 +204,7 @@ export class Transcript {
       f.skip = false;
       f.sig = '';
       f.form = '';
+      Object.assign(f, this._fresh());
     }
     if (size === f.offset) return false;
     const len = Math.min(size - f.offset, STEP);
@@ -144,6 +218,7 @@ export class Transcript {
     } finally {
       if (fd !== undefined) closeSync(fd);
     }
+    const at = f.offset;
     f.offset += len;
     let data = Buffer.concat([f.rest, buf]);
     if (f.skip) {
@@ -154,20 +229,27 @@ export class Transcript {
       }
       data = data.subarray(nl + 1);
       f.skip = false;
+      f.back = at + nl + 1;
     }
     const last = data.lastIndexOf(10);
     f.rest = Buffer.from(data.subarray(last + 1));
     if (last < 0) return false;
     let added = false;
-    for (const line of data.subarray(0, last).toString('utf8').split('\n')) {
-      if (!line) continue;
+    for (let a = 0; a < last;) {
+      let b = data.indexOf(10, a);
+      if (b < 0 || b > last) b = last;
+      const line = data.subarray(a, b);
+      a = b + 1;
+      if (!rtlBytes(line)) continue;
       let entry;
-      try { entry = JSON.parse(line); } catch { continue; }
+      try { entry = JSON.parse(line.toString('utf8')); } catch { continue; }
       for (const text of textsOf(entry)) {
+        if (!RTL.test(text)) continue;
         const s = signature(text);
         if (s.length < SHORTEST) continue;
         f.sig += `\n${s}`;
         f.form += `\n${shape(text)}`;
+        this.grams.add(s);
         added = true;
       }
     }
@@ -176,13 +258,81 @@ export class Transcript {
     return added;
   }
 
+  _past(file, f) {
+    const start = Math.max(0, f.back - BACK);
+    const buf = Buffer.alloc(f.back - start);
+    let fd;
+    try {
+      fd = openSync(file, 'r');
+      readSync(fd, buf, 0, buf.length, start);
+    } catch {
+      f.back = 0;
+      return false;
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+    f.back = start;
+    const data = f.hbig ? buf : Buffer.concat([buf, f.hrest]);
+    let end = data.length;
+    if (f.hbig) {
+      end = data.lastIndexOf(10) + 1;
+      if (end === 0) return false;
+      f.hbig = false;
+    }
+    let from = 0;
+    f.hrest = Buffer.alloc(0);
+    if (start > 0) {
+      from = data.indexOf(10) + 1;
+      if (from === 0) from = end;
+      if (from > LONG) f.hbig = true;
+      else f.hrest = Buffer.from(data.subarray(0, from));
+    }
+    let added = false;
+    for (let a = from; a < end && f.hsig.length < PAST;) {
+      let b = data.indexOf(10, a);
+      if (b < 0 || b > end) b = end;
+      const line = data.subarray(a, b);
+      a = b + 1;
+      if (line.length > LONG || !rtlBytes(line)) continue;
+      let entry;
+      try { entry = JSON.parse(line.toString('utf8')); } catch { continue; }
+      for (const text of textsOf(entry, CAP)) {
+        if (!RTL.test(text)) continue;
+        const s = signature(text);
+        const h = hashOf(s);
+        if (s.length < SHORTEST || f.seen.has(h)) continue;
+        f.seen.add(h);
+        f.hsig += `\n${s}`;
+        f.hform += `\n${shape(text)}`;
+        this.grams.add(s);
+        added = true;
+      }
+    }
+    if (f.hsig.length >= PAST) f.back = 0;
+    return added;
+  }
+
   refresh() {
     this._scan();
     let added = false;
     for (const [file, f] of this.files) if (this._read(file, f)) added = true;
+    let busy = false;
+    for (const [file, f] of this.files) {
+      if (f.back <= 0) continue;
+      if (this._past(file, f)) this.pending = true;
+      busy = f.back > 0;
+      break;
+    }
+    const now = this.clock();
+    if (this.pending && (added || !busy || now - this.told >= QUIET)) {
+      this.pending = false;
+      this.told = now;
+      added = true;
+    }
     if (added) {
       this.version++;
-      this.memo.clear();
+      if (this.memo.size > MEMO) this.memo.clear();
+      for (const [key, found] of this.memo) if (found !== 2) this.memo.delete(key);
     }
     return added;
   }
@@ -195,9 +345,9 @@ export class Transcript {
     let found = this.memo.get(key);
     if (found === undefined) {
       found = 0;
-      for (const f of this.files.values()) {
-        if (!f.sig.includes(s)) continue;
-        found = Math.max(found, f.form.includes(form) ? 2 : 1);
+      if (this.grams.has(s)) for (const f of this.files.values()) {
+        if (f.sig.includes(s)) found = Math.max(found, f.form.includes(form) ? 2 : 1);
+        if (found < 2 && f.hsig.includes(s)) found = Math.max(found, f.hform.includes(form) ? 2 : 1);
         if (found === 2) break;
       }
       this.memo.set(key, found);
