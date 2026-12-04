@@ -5,6 +5,7 @@ import { constants } from 'node:os';
 import { isatty } from 'node:tty';
 import { Relay, logicalText } from './relay.mjs';
 import { takesLtrMarks } from './text.mjs';
+import { wheelFor } from './wheel.mjs';
 
 const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
@@ -154,7 +155,7 @@ function fixClipboard(from, to) {
   } catch { }
 }
 
-function pipeRelay(child, { cursor, hello = false, filter = null, visual = false, markCells = false, ltrMarks = false, stripOverflowMarks = false, truth = null, onTty = null, onStop = null } = {}) {
+function pipeRelay(child, { cursor, hello = false, filter = null, visual = false, markCells = false, ltrMarks = false, stripOverflowMarks = false, truth = null, wheel = null, onTty = null, onStop = null } = {}) {
   let relay = hello ? null : new Relay({ cols: process.stdout.columns, rows: process.stdout.rows, cursor, visual, ltrMarks, stripOverflowMarks, truth });
   let head = Buffer.alloc(0);
   let tail = Buffer.alloc(0);
@@ -243,7 +244,10 @@ function pipeRelay(child, { cursor, hello = false, filter = null, visual = false
       else if (s.replace(MOUSE, '').replace(/\x03/g, '')) selecting = false;
     }
     if (failed || !relay) return buf;
-    try { return relay.input(buf); } catch { return buf; }
+    let out = buf;
+    try { out = relay.input(buf); } catch { }
+    if (!wheel) return out;
+    try { return wheel.input(out, () => !relay.panelShown()); } catch { return out; }
   };
   const copied = (seq) => {
     const m = /^\x1b\]52;([^;]*);([A-Za-z0-9+/=]+)$/.exec(seq);
@@ -459,6 +463,7 @@ export function tuiMain(argv) {
   const io = pipeRelay(child, {
     cursor,
     ltrMarks: takesLtrMarks(),
+    wheel: isClaude(cmd) ? wheelFor(process.env, process.cwd()) : null,
     onTty: (path, pid) => { tty = path; leader = pid; },
     onStop: () => {
       if (saved) {

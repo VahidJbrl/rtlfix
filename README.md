@@ -67,7 +67,7 @@ npm install -g --prefix ~/.local github:VahidJbrl/rtlfix
 Without `git`, install the release archive instead:
 
 ```bash
-npm install -g https://github.com/VahidJbrl/rtlfix/archive/refs/tags/v1.4.27.tar.gz
+npm install -g https://github.com/VahidJbrl/rtlfix/archive/refs/tags/v1.4.28.tar.gz
 ```
 
 **Without npm**
@@ -145,6 +145,8 @@ screen   ◄──────  rtlfix  ◄────────────�
 
 Claude Code reorders right-to-left text by itself when it detects VS Code, but without joining letters or mirroring brackets, and that result cannot be reordered again reliably. So rtlfix starts Claude Code without the VS Code hint and turns the matching features back on with Claude Code's own documented settings: IDE auto-connect, synchronized output, strikethrough and hyperlinks. Settings you have chosen yourself always win.
 
+Claude Code also uses that hint to choose how far the mouse wheel scrolls in fullscreen mode: in VS Code a notch moves three lines, and a fast spin moves up to 36 lines per notch. Without the hint it moved three lines at most and one line per notch while the wheel spun fast. Claude Code has no setting for this, so on Linux and macOS rtlfix gives each notch the distance Claude Code scrolls in VS Code by passing the wheel event on as many times as that takes. Lists that move one item per notch, such as `/resume`, `/model` and `/config`, get the wheel unchanged. A speed you set with `/scroll-speed`, or acceleration turned off with `wheelScrollAccelerationEnabled`, is followed.
+
 On Windows, Claude Code always reorders right-to-left text itself. There rtlfix leaves Claude Code's settings alone and turns each line back into reading order before drawing it. Claude Code uses the Unicode bidirectional algorithm without mirroring brackets, so rtlfix tries both directions, keeps the reading order that Claude Code would have drawn exactly as it did, and among those prefers the one with brackets, punctuation, percent signs, dates and units in their usual places. A table row is turned back as a whole, because Claude Code reorders it as one line.
 
 In a line that mixes Persian and English, two different original orders can come out of Claude Code's reordering exactly the same, so no rule about the line itself can always tell them apart. rtlfix therefore checks each line against Claude Code's own record of the conversation, the session file it keeps under `~/.claude/projects`, and takes the order that is written there. rtlfix reads the latest part of the file first and the rest of it in the background, newest part first, so answers from earlier in a long conversation, or one you resumed, are checked too. The file is only read, never changed, and nothing leaves your machine. Claude Code saves an answer when it is complete; a line drawn while the answer was still coming in is drawn again at that moment if it was wrong.
@@ -176,6 +178,7 @@ No. rtlfix only rewrites the bytes on their way to your screen.
 - Copying with the terminal's own selection copies the joined glyphs in display order, and the terminal's search box cannot find Persian text. To get the original text, copy from the agent itself: select with the mouse in Claude Code's fullscreen mode, or use `/copy`.
 - On a right-to-left line the arrow keys follow the line's direction; inside an English word on such a line they move the other way, as in most terminals with bidi support.
 - On Windows, rtlfix draws a mouse drag selection itself, because Claude Code's own selection follows its display order there. Clicks, double-clicks and the scroll wheel still go to Claude Code. A drag past the top or bottom of the window does not scroll.
+- On Linux and macOS, while a Claude Code panel such as `/btw` is open, the wheel scrolls it at most three lines per notch, as Claude Code does outside VS Code.
 - When you make the terminal narrower, VS Code re-wraps the lines already in the scrollback, which can split right-to-left lines there. What is on screen is redrawn correctly.
 - Something an agent draws on top of a line of text, such as a floating hint, is laid out together with that line.
 - Tables keep their left-to-right column order; the text inside each cell is laid out right to left.

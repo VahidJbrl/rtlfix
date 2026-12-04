@@ -480,15 +480,12 @@ export class Relay {
     return Buffer.from(text, 'latin1');
   }
 
+  panelShown() {
+    return this.scr.some((r) => isRule(r, this.cols, '\u2594'));
+  }
+
   _typingRows() {
-    const rule = (r) => {
-      let n = 0;
-      for (const c of r.ch) {
-        if (c === '\u2500') n++;
-        else if (c !== ' ' && c !== '') return false;
-      }
-      return 2 * n > this.cols;
-    };
+    const rule = (r) => isRule(r, this.cols);
     const rows = new Set([this.y]);
     let top = this.y - 1;
     while (top >= 0 && this.y - top < 40 && !rule(this.scr[top])) top--;
@@ -1911,6 +1908,16 @@ const C1_INTRO = new Set([0x9b, 0x9d, 0x90, 0x98, 0x9e, 0x9f]);
 
 const isBox = (ch) => ch >= '\u2500' && ch <= '\u257f';
 const isJunction = (ch) => isBox(ch) && !'\u2500\u2501\u2550\u2504\u2505\u2508\u2509\u254c\u254d\u2574\u2576\u2578\u257a'.includes(ch);
+
+function isRule(row, cols, mark = '\u2500') {
+  if (!row) return false;
+  let n = 0;
+  for (const c of row.ch) {
+    if (c === mark) n++;
+    else if (c !== ' ' && c !== '') return false;
+  }
+  return 2 * n > cols;
+}
 
 function rowHasRtl(row) {
   for (const ch of row.ch) {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.28 (2026-12-04)
+
+In Claude Code's fullscreen mode on Linux and macOS, the mouse wheel scrolls as far and as fast as it does in VS Code without rtlfix.
+
+- Claude Code picks its wheel speed from the hint that tells it it runs in VS Code: there a notch moves three lines, and a fast spin moves up to 36 lines per notch. rtlfix hides that hint so that Claude Code leaves the order of Persian text alone, and without it Claude Code scrolled three lines per notch at most and one line per notch while the wheel spun fast, so ten quick notches moved 12 lines instead of about 220. The difference was easy to see next to a session on Windows, where Claude Code keeps the hint.
+- rtlfix now gives each notch the distance Claude Code scrolls in VS Code, by passing the wheel event on as many times as that takes. Lists that move one item per notch, such as `/resume`, `/model` and `/config`, get the wheel unchanged, and so does the panel of `/btw`.
+- A speed you set with `/scroll-speed`, or acceleration turned off with `wheelScrollAccelerationEnabled`, is followed, also when you change it during a session.
+- Windows is unchanged: there Claude Code keeps the VS Code hint and scrolls this way by itself.
+- A Claude Code window started before a new version of rtlfix was installed keeps the version it started with. Restart it, for example with `claude --resume`, to use the new one.
+
 ## 1.4.27 (2026-12-04)
 
 On Windows, lines of answers from earlier in a long or resumed conversation are drawn in order too.
