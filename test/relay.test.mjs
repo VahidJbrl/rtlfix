@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Relay, logicalText } from '../src/relay.mjs';
 import { preShapeArabic } from '../src/shaping.mjs';
 import { resolveLevels, visualOrder, paragraphLevel } from '../src/bidi.mjs';
+import { signature, shape } from '../src/transcript.mjs';
 
 const ESC = '\x1b';
 const cup = (y, x) => `${ESC}[${y};${x}H`;
@@ -922,4 +923,64 @@ test('where the console counts each mark as a column, a row that would pass the 
   const short = `${cup(1, 1)}cafe\u0301 ok`;
   assert.ok(relayed([short], 30, 2, { stripOverflowMarks: true }).toString('utf8').includes('\u0301'));
   assert.ok(relayed([rtl], 30, 2, { stripOverflowMarks: true, markCells: true }).toString('utf8').includes(mark));
+});
+
+const claudeRow = (s) => {
+  const cps = [...s].map((c) => c.codePointAt(0));
+  return visualOrder(resolveLevels(cps, paragraphLevel(cps), { glue: false })).map((k) => String.fromCodePoint(cps[k])).join('');
+};
+
+const truthOf = (texts, saved = () => true) => {
+  const corpus = texts.map(signature).join('\n');
+  const forms = texts.map(shape).join('\n');
+  return {
+    version: 1,
+    refresh: () => false,
+    knows: (t) => {
+      if (!saved()) return null;
+      const s = signature(t);
+      if (s.length < 8) return null;
+      return !corpus.includes(s) ? 0 : forms.includes(shape(t)) ? 2 : 1;
+    },
+  };
+};
+
+test('Claude Code on Windows: a line whose two readings look the same is drawn from the text Claude saved', () => {
+  const lines = [
+    '2. Alpha Model X-100: 155 در فروشگاه شمال، یا 160 در فروشگاه جنوب',
+    'سفارش را در فروشگاه شمال ثبت کردم و فاکتور را Beta Store فرستاد',
+  ];
+  for (const line of lines) {
+    const linux = screen(relayed([`${cup(1, 1)}  ${line}`], 80, 3), 80, 3).row(1);
+    const bytes = `${cup(1, 1)}  ${claudeRow(line)}`;
+    const guessed = screen(relayed([bytes], 80, 3, { visual: true }), 80, 3).row(1);
+    const known = screen(relayed([bytes], 80, 3, { visual: true, truth: truthOf([line]) }), 80, 3).row(1);
+    assert.equal(known, linux, line);
+    if (line.startsWith('2.')) assert.notEqual(guessed, linux);
+  }
+});
+
+test('Claude Code on Windows: lines drawn before Claude saved its answer are drawn again once it is saved', () => {
+  const line = '2. Alpha Model X-100: 155 در فروشگاه شمال، یا 160 در فروشگاه جنوب';
+  let saved = false;
+  const truth = truthOf([line], () => saved);
+  truth.refresh = () => saved && truth.version++ === 1;
+  const r = new Relay({ cols: 80, rows: 3, visual: true, truth });
+  const before = Buffer.concat([r.push(Buffer.from(`${cup(1, 1)}  ${claudeRow(line)}`, 'utf8')), r.tick()]);
+  assert.equal(r.refreshTruth(), false);
+  saved = true;
+  assert.equal(r.refreshTruth(), true);
+  const after = r.tick();
+  const linux = screen(relayed([`${cup(1, 1)}  ${line}`], 80, 3), 80, 3).row(1);
+  assert.notEqual(screen(before, 80, 3).row(1), linux);
+  assert.equal(screen(Buffer.concat([before, after]), 80, 3).row(1), linux);
+  assert.equal(r.refreshTruth(), false);
+});
+
+test('Claude Code on Windows: an item of a nested list keeps the letter Claude gives it in front, and its text in order', () => {
+  const text = 'متن آزمایشی برای فهرست ETD در این بخش است.';
+  const linux = screen(relayed([`${cup(1, 1)}     a. ${text}`], 60, 3), 60, 3).row(1);
+  const known = screen(relayed([`${cup(1, 1)}     a. ${claudeRow(text)}`], 60, 3, { visual: true, truth: truthOf([`1. ${text}`]) }), 60, 3).row(1);
+  assert.equal(known, linux);
+  assert.ok(linux.trimEnd().endsWith('.a'), linux);
 });

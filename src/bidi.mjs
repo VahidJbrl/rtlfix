@@ -729,12 +729,32 @@ function tryVisual(cps, t0, p, runs, flip, swappedFirst, hint) {
   let flips = swappedFirst === (p === 1) ? 0 : 1;
   for (const f of flip) flips += f;
   const { n: agree, full } = hint ? agreement(text, hint) : { n: 0, full: false };
-  return { levels, ok, full, pen: oddness(text, !hint), agree, kept, flips, flip, swappedFirst };
+  return { levels, ok, full, pen: oddness(text, !hint), agree, kept, flips, flip, swappedFirst, text };
 }
 
 const better = (a, b) => (a.ok !== b.ok ? a.ok : a.full !== b.full ? a.full : a.pen !== b.pen ? a.pen < b.pen : a.agree !== b.agree ? a.agree > b.agree : a.kept !== b.kept ? a.kept : a.flips < b.flips);
 
-export function fromVisual(cps, p, hint = null) {
+function plausible(cps, t0, known) {
+  let best = [];
+  let cur = [];
+  const close = () => {
+    if (cur.length > best.length) best = cur;
+    cur = [];
+  };
+  for (let k = 0; k < cps.length; k++) {
+    const c = t0[k];
+    if (c === L || c === R || c === AL || c === EN || c === AN) cur.push(k);
+    else close();
+  }
+  close();
+  if (!best.length) return 0;
+  const word = best.map((k) => cps[k]);
+  if (t0[best[0]] === R || t0[best[0]] === AL) word.reverse();
+  const found = known(word);
+  return found === null ? 4 : found ? 8 : 0;
+}
+
+export function fromVisual(cps, p, hint = null, known = null) {
   const t0 = classesOf(cps);
   for (let k = 0; k < t0.length; k++) {
     if (t0[k] === BN) t0[k] = ON;
@@ -760,7 +780,27 @@ export function fromVisual(cps, p, hint = null) {
     }
     if (!top || better(cur, top)) top = cur;
   }
-  return { levels: top.levels, ok: top.ok, pen: top.pen, full: top.full };
+  let pick = top;
+  let score = 0;
+  if (known) {
+    score = (top.ok && known(top.text)) || 0;
+    if (score < 2 && open.length <= plausible(cps, t0, known)) {
+      search: for (const swappedFirst of both) {
+        for (let mask = 0; mask < 1 << open.length; mask++) {
+          const flip = runs.map(() => 0);
+          open.forEach((i, bit) => { if ((mask >> bit) & 1) flip[i] = 1; });
+          const c = tryVisual(cps, t0, p, runs, flip, swappedFirst, hint);
+          const k = (c.ok && known(c.text)) || 0;
+          if (k > score) {
+            pick = c;
+            score = k;
+            if (score === 2) break search;
+          }
+        }
+      }
+    }
+  }
+  return { levels: pick.levels, ok: pick.ok, pen: pick.pen, full: pick.full, known: score };
 }
 
 const CODE = new Set([0x3d, 0x3b, 0x7b, 0x7d, 0x3c, 0x3e]);

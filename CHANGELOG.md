@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.24 (2026-12-04)
+
+On Windows, lines that mix Persian and English are drawn in the order Claude Code wrote them.
+
+- On Windows, Claude Code reorders right-to-left text itself before rtlfix sees it, and in a line that mixes Persian and English, two different original orders can come out exactly the same. A numbered line that starts with an English name, such as `2. Alpha Model X-100: 155 در فروشگاه شمال، یا 160 در فروشگاه جنوب`, could be drawn with the name at its end, a line of a paragraph that starts with an English word could be drawn left to right, and a sign that ends a line, such as `&`, `=` or a closing quote, could move to its start. Earlier releases taught rtlfix one such case at a time. rtlfix now checks each line against Claude Code's own record of the conversation, the session file under `~/.claude/projects`, and takes the order written there. The file is only read, never changed, and nothing leaves your machine.
+- Claude Code saves an answer when it is complete, so a line drawn while the answer was still arriving is drawn again at that moment if it was wrong. In the classic renderer, a line that already scrolled out of the window keeps its first reading.
+- The letters Claude Code gives the items of a nested list, such as `a.` or `ii.`, are taken as list markers, like `1.`, so on Windows such an item keeps its letter in front and its text in order.
+- Text that is not in that file, such as what you are typing, is drawn as before.
+- Linux and macOS are unchanged; there Claude Code leaves the order of the text alone.
+
 ## 1.4.23 (2026-12-02)
 
 Persian stays readable when VS Code draws its terminal without the GPU, and on Windows a line with marks no longer moves the lines below it.

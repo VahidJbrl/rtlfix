@@ -290,8 +290,9 @@ const PASS = true;
 const DROP = false;
 
 export class Relay {
-  constructor({ cols = 80, rows = 24, cursor, visual = false, markCells = false, ltrMarks = false, stripOverflowMarks = false } = {}) {
+  constructor({ cols = 80, rows = 24, cursor, visual = false, markCells = false, ltrMarks = false, stripOverflowMarks = false, truth = null } = {}) {
     this.visual = visual;
+    this.truth = visual ? truth : null;
     this.markCells = markCells;
     this.ltrMarks = ltrMarks;
     this.stripOverflowMarks = stripOverflowMarks && !markCells;
@@ -1686,7 +1687,24 @@ export class Relay {
     return s;
   }
 
+  refreshTruth() {
+    if (!this.truth || !this.truth.refresh()) return false;
+    for (const row of this.scr) row.dirty = true;
+    this.dirty = true;
+    return true;
+  }
+
   _drawRow(row, y, above) {
+    const outer = TRUTH;
+    TRUTH = this.truth;
+    try {
+      return this._paintRow(row, y, above);
+    } finally {
+      TRUTH = outer;
+    }
+  }
+
+  _paintRow(row, y, above) {
     const ctx = this.scr[y] === row ? this._want(y) : 0;
     row.dirty = false;
     row.ctx = ctx;
@@ -1776,7 +1794,8 @@ export class Relay {
     const c = [undo(cps, 0), undo(cps, 1)];
     const ok = c.map((x) => x.ok && fits(x.levels));
     if (!ok[0] && !ok[1]) return null;
-    const level = ok[0] !== ok[1] ? (ok[1] ? 1 : 0) : c[0].pen <= c[1].pen ? 0 : 1;
+    const known = c[0].known !== c[1].known ? (c[0].known > c[1].known ? 0 : 1) : -1;
+    const level = known >= 0 && fits(c[known].levels) ? known : ok[0] !== ok[1] ? (ok[1] ? 1 : 0) : c[0].pen <= c[1].pen ? 0 : 1;
     const [nch, nat, org] = toLogical(ch, row.at, r0, cells, c[level].levels, cols);
     return { ch: nch, at: nat, org };
   }
@@ -2055,13 +2074,24 @@ function logicalLine(line) {
 }
 
 const UNDONE = new Map();
+let TRUTH = null;
+const TRUTHS = new WeakMap();
+let truthCount = 0;
+
+const knownBy = (truth) => (cps) => truth.knows(String.fromCodePoint(...cps));
+
+const truthKey = (truth) => {
+  if (!truth) return '';
+  if (!TRUTHS.has(truth)) TRUTHS.set(truth, ++truthCount);
+  return `${TRUTHS.get(truth)}.${truth.version}:`;
+};
 
 function undo(cps, p, hint = null) {
-  const key = p + (hint ? String.fromCodePoint(...hint) + '\n' : '') + String.fromCodePoint(...cps);
+  const key = truthKey(TRUTH) + p + (hint ? String.fromCodePoint(...hint) + '\n' : '') + String.fromCodePoint(...cps);
   let found = UNDONE.get(key);
   if (!found) {
     if (UNDONE.size > 4000) UNDONE.clear();
-    found = fromVisual(cps, p, hint);
+    found = fromVisual(cps, p, hint, TRUTH ? knownBy(TRUTH) : null);
     UNDONE.set(key, found);
   }
   return found;
@@ -2071,12 +2101,15 @@ function undoLine(cps, guess, hint = null) {
   const c = [undo(cps, 0, hint), undo(cps, 1, hint)];
   const ok = c.map((x) => x.ok);
   let level;
-  if (ok[0] !== ok[1]) level = ok[1] ? 1 : 0;
+  if (c[0].known !== c[1].known) level = c[0].known > c[1].known ? 0 : 1;
+  else if (ok[0] !== ok[1]) level = ok[1] ? 1 : 0;
   else if (ok[0] && c[0].full !== c[1].full) level = c[0].full ? 0 : 1;
   else if (ok[0] && c[0].pen !== c[1].pen) level = c[0].pen < c[1].pen ? 0 : 1;
   else level = guess(c);
-  return { level, levels: c[level].levels, sure: ok[level], full: c[level].full };
+  return { level, levels: c[level].levels, sure: ok[level] || c[level].known > 0, full: c[level].full || c[level].known > 0, known: c[level].known };
 }
+
+const NESTED = /^(?:[a-z]|ii|iii|iv|vi|vii|viii|ix|xi|xii)$/;
 
 function leadOf(ch, at, a, b, loose = false, fill = null) {
   const base = (x) => (ch[x] === '' ? 0x20 : ch[x].codePointAt(0));
@@ -2093,6 +2126,10 @@ function leadOf(ch, at, a, b, loose = false, fill = null) {
       let d = e;
       while (d < b && isDigit(base(d))) d++;
       if (d < b && (ch[d] === '.' || ch[d] === ')')) e = d + 1;
+    } else if (e === k) {
+      let d = e;
+      while (d < b && d - e < 4 && ch[d] >= 'a' && ch[d] <= 'z') d++;
+      if (d > e && d < b && ch[d] === '.' && NESTED.test(ch.slice(e, d).join(''))) e = d + 1;
     }
     return e;
   };
@@ -2340,6 +2377,24 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
           pick = other;
           x0 = s;
           extra = false;
+        }
+      }
+      if (TRUTH && vb > v0) {
+        let s = vj;
+        while (s > v0 && !isSpace(ch[s - 1])) s--;
+        while (s > v0 + 1 && isSpace(ch[s - 1]) && isSpace(ch[s - 2])) s--;
+        const lead = cpsOf(cellsOf(ch, at, s, vb, cols));
+        const reading = visualOrder(pick.levels).map((k) => cells[k].ch.codePointAt(0));
+        const mine = TRUTH.knows(String.fromCodePoint(...lead, ...reading)) || 0;
+        if (mine < 2) {
+          const alt = cellsOf(ch, at, s, v1, cols);
+          const other = undoLine(cpsOf(alt), () => (first === 1 || last === 1 ? 1 : 0));
+          if (other.known > mine) {
+            cells = alt;
+            pick = other;
+            x0 = s;
+            extra = false;
+          }
         }
       }
       level = pick.level;

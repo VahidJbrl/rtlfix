@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, realpathSync, utimesSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Transcript, signature, shape, textsOf } from '../src/transcript.mjs';
+
+function setup() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'rtlfix-tr-')));
+  const cwd = join(root, 'work');
+  const cfg = join(root, 'cfg');
+  const dir = join(cfg, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+  mkdirSync(dir, { recursive: true });
+  return { cwd, cfg, dir, env: { CLAUDE_CONFIG_DIR: cfg }, done: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+const line = (o) => `${JSON.stringify(o)}\n`;
+const answer = (text) => line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } });
+
+test('a signature keeps only letters and digits, and a link keeps its text but not its address', () => {
+  assert.equal(signature('Alpha-100: 120 در [فروشگاه شمال](https://example.com/a) است.'), 'alpha100120درفروشگاهشمالاست');
+  assert.equal(signature('**2. Beta  X** — ok'), '2betaxok');
+  assert.equal(shape('**2. Beta X**: 155 [شمال](https://example.com) «این»'), '2.betax:155شمال«این»');
+  assert.equal(shape('مثلا' + String.fromCodePoint(0x64b) + ' (x' + String.fromCodePoint(0x200c, 0xfe0f) + ')'), 'مثلا(x)');
+});
+
+test('the text of answers, thinking, prompts, tool calls and tool results is collected', () => {
+  assert.deepEqual(textsOf({ type: 'user', message: { role: 'user', content: 'یک سؤال کوتاه' } }), ['یک سؤال کوتاه']);
+  assert.deepEqual(textsOf({
+    type: 'assistant',
+    message: {
+      content: [
+        { type: 'thinking', thinking: 'فکر' },
+        { type: 'text', text: 'پاسخ' },
+        { type: 'tool_use', name: 'AskUserQuestion', input: { questions: [{ question: 'کدام؟', options: [{ label: 'الف' }] }] } },
+      ],
+    },
+  }), ['فکر', 'پاسخ', 'کدام؟', 'الف']);
+  assert.deepEqual(textsOf({ type: 'user', message: { content: [{ type: 'tool_result', content: [{ type: 'text', text: 'خروجی' }] }] } }), ['خروجی']);
+  assert.deepEqual(textsOf({ type: 'summary', summary: 'خلاصه' }), ['خلاصه']);
+  assert.deepEqual(textsOf(null), []);
+});
+
+test('the session of the Claude Code that rtlfix started is found and followed as it grows', () => {
+  const s = setup();
+  try {
+    const since = Date.now();
+    mkdirSync(join(s.cfg, 'sessions'));
+    writeFileSync(join(s.cfg, 'sessions', '4242.json'), JSON.stringify({ pid: 4242, sessionId: 'abc-123', cwd: s.cwd, startedAt: since + 50 }));
+    writeFileSync(join(s.cfg, 'sessions', '17.json'), JSON.stringify({ pid: 17, sessionId: 'old-1', cwd: s.cwd, startedAt: since - 3600e3 }));
+    writeFileSync(join(s.dir, 'abc-123.jsonl'), answer('سلام دنیا، این یک پیام آزمایشی است.'));
+    writeFileSync(join(s.dir, 'old-1.jsonl'), answer('متن یک گفتگوی دیگر که ربطی به این ندارد.'));
+    const t = new Transcript({ cwd: s.cwd, env: s.env, since });
+    assert.equal(t.refresh(), true);
+    assert.equal(t.knows('این یک پیام آزمایشی'), 2);
+    assert.equal(t.knows('آزمایشی پیام یک این'), 0);
+    assert.equal(t.knows('سلام'), null);
+    assert.equal(t.knows('گفتگوی دیگر که ربطی'), 0);
+    const version = t.version;
+    assert.equal(t.refresh(), false);
+    appendFileSync(join(s.dir, 'abc-123.jsonl'), answer('پاسخ دوم با Alpha-100 و قیمت 120 آمد.'));
+    assert.equal(t.refresh(), true);
+    assert.ok(t.version > version);
+    assert.equal(t.knows('پاسخ دوم با Alpha-100 و قیمت 120'), 2);
+    assert.equal(t.knows('پاسخ دوم با Alpha-100 و قیمت 120 (آمد'), 1);
+    assert.equal(t.knows('قیمت 120 و Alpha-100 با پاسخ دوم'), 0);
+    assert.equal(t.knows('پاسخ دوم با Alpha-100 و، قیمت 120'), 1);
+  } finally {
+    s.done();
+  }
+});
+
+test('a line is only read once it is complete, and a rewritten file is read again', () => {
+  const s = setup();
+  try {
+    const since = Date.now();
+    mkdirSync(join(s.cfg, 'sessions'));
+    writeFileSync(join(s.cfg, 'sessions', '9.json'), JSON.stringify({ pid: 9, sessionId: 's-1', cwd: s.cwd, startedAt: since }));
+    const file = join(s.dir, 's-1.jsonl');
+    const full = answer('یک پاسخ که در دو تکه نوشته می\u200cشود.');
+    writeFileSync(file, full.slice(0, 40));
+    const t = new Transcript({ cwd: s.cwd, env: s.env, since });
+    assert.equal(t.refresh(), false);
+    assert.equal(t.knows('پاسخ که در دو تکه'), 0);
+    appendFileSync(file, full.slice(40));
+    assert.equal(t.refresh(), true);
+    assert.equal(t.knows('پاسخ که در دو تکه'), 2);
+    writeFileSync(file, answer('متن تازه پس از بازنویسی'));
+    assert.equal(t.refresh(), true);
+    assert.equal(t.knows('متن تازه پس از بازنویسی'), 2);
+  } finally {
+    s.done();
+  }
+});
+
+test('without a session record, the session files written since rtlfix started are followed', () => {
+  const s = setup();
+  try {
+    const since = Date.now();
+    writeFileSync(join(s.dir, 'new.jsonl'), answer('این پاسخ پس از شروع نوشته شد.'));
+    writeFileSync(join(s.dir, 'old.jsonl'), answer('این پاسخ خیلی قبل نوشته شده بود.'));
+    utimesSync(join(s.dir, 'old.jsonl'), new Date(since - 86400e3), new Date(since - 86400e3));
+    const t = new Transcript({ cwd: s.cwd, env: s.env, since });
+    assert.equal(t.refresh(), true);
+    assert.equal(t.knows('این پاسخ پس از شروع'), 2);
+    assert.equal(t.knows('این پاسخ خیلی قبل'), 0);
+  } finally {
+    s.done();
+  }
+});

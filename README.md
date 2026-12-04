@@ -67,7 +67,7 @@ npm install -g --prefix ~/.local github:VahidJbrl/rtlfix
 Without `git`, install the release archive instead:
 
 ```bash
-npm install -g https://github.com/VahidJbrl/rtlfix/archive/refs/tags/v1.4.23.tar.gz
+npm install -g https://github.com/VahidJbrl/rtlfix/archive/refs/tags/v1.4.24.tar.gz
 ```
 
 **Without npm**
@@ -145,6 +145,8 @@ Claude Code reorders right-to-left text by itself when it detects VS Code, but w
 
 On Windows, Claude Code always reorders right-to-left text itself. There rtlfix leaves Claude Code's settings alone and turns each line back into reading order before drawing it. Claude Code uses the Unicode bidirectional algorithm without mirroring brackets, so rtlfix tries both directions, keeps the reading order that Claude Code would have drawn exactly as it did, and among those prefers the one with brackets, punctuation, percent signs, dates and units in their usual places. A table row is turned back as a whole, because Claude Code reorders it as one line.
 
+In a line that mixes Persian and English, two different original orders can come out of Claude Code's reordering exactly the same, so no rule about the line itself can always tell them apart. rtlfix therefore checks each line against Claude Code's own record of the conversation, the session file it keeps under `~/.claude/projects`, and takes the order that is written there. The file is only read, never changed, and nothing leaves your machine. Claude Code saves an answer when it is complete; a line drawn while the answer was still coming in is drawn again at that moment if it was wrong.
+
 The bidirectional algorithm passes all 862,000 cases of Unicode's official conformance tests (`BidiTest.txt` and `BidiCharacterTest.txt`, Unicode 18.0), and the character widths match xterm.js exactly.
 
 ## FAQ
@@ -175,7 +177,7 @@ No. rtlfix only rewrites the bytes on their way to your screen.
 - When you make the terminal narrower, VS Code re-wraps the lines already in the scrollback, which can split right-to-left lines there. What is on screen is redrawn correctly.
 - Something an agent draws on top of a line of text, such as a floating hint, is laid out together with that line.
 - Tables keep their left-to-right column order; the text inside each cell is laid out right to left.
-- On Windows, Claude Code has already reordered each line by the time rtlfix sees it, and rtlfix works the original order back out. A few short lines look exactly the same either way, such as `Hello سلام`; for those rtlfix goes by what the line held a moment before, so typing works, but a line that appears all at once can still come out the other way round.
+- On Windows, Claude Code has already reordered each line by the time rtlfix sees it, and rtlfix works the original order back out, checking it against Claude Code's session file once the answer is saved. Until then, and for text that is not in that file, such as what you are typing or very short lines like `Hello سلام`, it goes by the line itself and what the line held a moment before. In Claude Code's classic renderer, a line that scrolled out of the window before the answer was saved keeps that first reading.
 - On Windows, when the terminal itself runs on the console built into Windows, that console gives marks such as the tanvin in «مثلاً» a column of their own. rtlfix leaves room for them, so right-aligned lines with such marks end a few columns short of the edge.
 - On Windows, in VS Code's terminal, a line that reaches the right edge is drawn without marks such as the tanvin in «مثلاً», because VS Code's console counts each mark as a column when it redraws a line and would otherwise lose a line below it.
 - Outside VS Code and similar editors, for example in Windows Terminal, rtlfix uses the console host built into Windows. That console counts the Persian half-space (ZWNJ) as a column, which can shift parts of Claude Code's screen when an answer contains half-spaces.

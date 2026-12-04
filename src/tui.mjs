@@ -154,8 +154,8 @@ function fixClipboard(from, to) {
   } catch { }
 }
 
-function pipeRelay(child, { cursor, hello = false, filter = null, visual = false, markCells = false, ltrMarks = false, stripOverflowMarks = false, onTty = null, onStop = null } = {}) {
-  let relay = hello ? null : new Relay({ cols: process.stdout.columns, rows: process.stdout.rows, cursor, visual, ltrMarks, stripOverflowMarks });
+function pipeRelay(child, { cursor, hello = false, filter = null, visual = false, markCells = false, ltrMarks = false, stripOverflowMarks = false, truth = null, onTty = null, onStop = null } = {}) {
+  let relay = hello ? null : new Relay({ cols: process.stdout.columns, rows: process.stdout.rows, cursor, visual, ltrMarks, stripOverflowMarks, truth });
   let head = Buffer.alloc(0);
   let tail = Buffer.alloc(0);
   let failed = false;
@@ -174,6 +174,13 @@ function pipeRelay(child, { cursor, hello = false, filter = null, visual = false
     clearTimeout(timer);
     timer = setTimeout(() => render(() => relay.tick(), Buffer.alloc(0)), 40);
   };
+  const watch = truth ? setInterval(() => {
+    if (!relay || failed) return;
+    let changed = false;
+    try { changed = relay.refreshTruth(); } catch { }
+    if (changed) render(() => relay.tick(), Buffer.alloc(0));
+  }, 250) : null;
+  if (watch) watch.unref();
   let selecting = false;
   let held = Buffer.alloc(0);
   let press = null;
@@ -285,6 +292,7 @@ function pipeRelay(child, { cursor, hello = false, filter = null, visual = false
         markCells: m && m[5] ? m[5] === '1' : markCells,
         ltrMarks,
         stripOverflowMarks,
+        truth,
       });
       chunk = m ? head.subarray(nl + 1) : head;
       head = null;
@@ -328,6 +336,7 @@ function pipeRelay(child, { cursor, hello = false, filter = null, visual = false
     input,
     finish: () => {
       clearTimeout(timer);
+      clearInterval(watch);
       const rest = Buffer.concat([held, tail]);
       if (rest.length) render(() => relay.push(rest), rest);
       if (relay && !failed) {
@@ -366,7 +375,9 @@ async function tuiWindows(cmd, env) {
     console.error(`rtlfix: cannot start the pseudo console helper (${e.message}).`);
     process.exit(1);
   });
-  const io = pipeRelay(child, { hello: true, visual: isClaude(cmd), markCells: true, stripOverflowMarks: true });
+  const claude = isClaude(cmd);
+  const truth = claude ? new (await import('./transcript.mjs')).Transcript({ cwd: process.cwd(), env }) : null;
+  const io = pipeRelay(child, { hello: true, visual: claude, markCells: true, stripOverflowMarks: true, truth });
   process.stdout.on('error', () => child.kill());
   for (const sig of ['SIGINT', 'SIGBREAK', 'SIGHUP', 'SIGTERM']) process.on(sig, () => child.kill());
   child.on('close', (code) => {
