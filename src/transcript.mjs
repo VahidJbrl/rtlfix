@@ -7,6 +7,7 @@ const STEP = 8 * 1024 * 1024;
 const KEEP = 3 * 1024 * 1024;
 const SHORTEST = 8;
 const SCAN = 2000;
+const SLACK = 2000;
 
 export function signature(text) {
   return String(text).replace(/\]\([^)\s]*\)/g, ']').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
@@ -117,7 +118,7 @@ export class Transcript {
       if (!name.endsWith('.jsonl')) continue;
       const file = join(this.dir, name);
       if (this.files.has(file)) continue;
-      try { if (statSync(file).mtimeMs >= this.since) this._track(file); } catch { }
+      try { if (statSync(file).mtimeMs >= this.since - SLACK) this._track(file); } catch { }
     }
   }
 

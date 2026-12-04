@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.25 (2026-12-04)
+
+On Windows, rtlfix finds Claude Code's session file a little more reliably.
+
+- When Claude Code's record of its running sessions cannot be read, rtlfix follows the session files written since it started. A file system that rounds file times could make a file written right at the start look older than it is; rtlfix now allows two seconds for that. Nothing else changes.
+
 ## 1.4.24 (2026-12-04)
 
 On Windows, lines that mix Persian and English are drawn in the order Claude Code wrote them.

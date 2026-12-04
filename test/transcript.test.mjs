@@ -99,6 +99,7 @@ test('without a session record, the session files written since rtlfix started a
     const since = Date.now();
     writeFileSync(join(s.dir, 'new.jsonl'), answer('این پاسخ پس از شروع نوشته شد.'));
     writeFileSync(join(s.dir, 'old.jsonl'), answer('این پاسخ خیلی قبل نوشته شده بود.'));
+    utimesSync(join(s.dir, 'new.jsonl'), new Date(since - 500), new Date(since - 500));
     utimesSync(join(s.dir, 'old.jsonl'), new Date(since - 86400e3), new Date(since - 86400e3));
     const t = new Transcript({ cwd: s.cwd, env: s.env, since });
     assert.equal(t.refresh(), true);
