@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.26 (2026-12-04)
+
+A Persian tab title reads in order.
+
+- A program can set the title of its terminal tab, and Claude Code puts the name of the conversation there. VS Code and most terminals lay out tab titles left to right, so in a Persian title that ends with an English word, such as `راهنمای نصب برنامه در Linux`, the English word was drawn on the right, before the first Persian word, instead of at the end of the title. rtlfix now marks such a title as right-to-left text with two invisible characters, U+2067 and U+2069, so it reads in order. The status mark in front of a Claude Code title, such as `✳`, stays in front.
+- A title is marked only when its text reads right to left, by the same rule rtlfix uses for a line on screen. English titles, and other sequences such as links, pass through unchanged.
+
 ## 1.4.25 (2026-12-04)
 
 On Windows, rtlfix finds Claude Code's session file a little more reliably.

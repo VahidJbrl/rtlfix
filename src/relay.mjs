@@ -32,6 +32,31 @@ const isFormatChar = (cp) =>
 
 const isRtlText = (cp) => cp >= 0x0590 && cp !== 0x200f && cp !== 0x061c && isRtlLetter(cp);
 
+const MARKS = /^(?:[\p{S}*]\u{fe0f}?){1,2} +/u;
+const DIRECTED = /[\u202a-\u202e\u2066-\u2069]/;
+
+export function titleText(text) {
+  if (DIRECTED.test(text)) return text;
+  const lead = (MARKS.exec(text) || [''])[0];
+  const rest = text.slice(lead.length);
+  const cps = Array.from(rest, (c) => c.codePointAt(0));
+  if (!cps.some(isRtlText)) return text;
+  if (paragraphLevel(cps) !== 1 && !leansRtl(cps)) return text;
+  return `${lead}\u2067${rest}\u2069`;
+}
+
+const mayTitle = (st) => st.kind === ']' && st.buf !== null && (st.buf.length < 2 ? /^[012]?$/.test(st.buf) : /^[012];/.test(st.buf));
+
+function titled(st, raw) {
+  const body = st.buf;
+  if (st.kind !== ']' || body === null || !/^[012];/.test(body)) return null;
+  const intro = raw.charCodeAt(0) === 0x1b ? 2 : 1;
+  if (raw.slice(intro, intro + body.length) !== body) return null;
+  const text = body.slice(2);
+  const fixed = titleText(text);
+  return fixed === text ? null : raw.slice(0, intro + 2) + fixed + raw.slice(intro + body.length);
+}
+
 let ATTRS = new Map();
 const SGR_STEP = new Map();
 
@@ -715,20 +740,32 @@ export class Relay {
     let keep = 0;
     let i = 0;
     if (this.str) {
+      const st = this.str;
       i = this._strScan(s, 0);
       if (this.str) {
-        if (this.pend) {
-          out.push(s.slice(0, n - this.pend.length));
+        const upto = this.pend ? n - this.pend.length : n;
+        if (st.hold !== null) {
+          st.hold += s.slice(0, upto);
+          if (!mayTitle(st)) {
+            out.push(st.hold);
+            st.hold = null;
+          }
           return;
         }
-        out.push(s);
+        out.push(s.slice(0, upto));
         return;
+      }
+      if (st.hold !== null) {
+        const raw = st.hold + s.slice(0, i);
+        out.push(titled(st, raw) ?? raw);
+        keep = i;
       }
     }
     while (i < n) {
       const c = s.charCodeAt(i);
       let len = 1;
       let pass = PASS;
+      let swap = null;
       const c1 = c >= 0x80 && c < 0xa0;
       if (c === 0x1b || (c1 && C1_INTRO.has(c))) {
         const kind = c === 0x1b ? s[i + 1] : String.fromCharCode(c - 0x40);
@@ -740,14 +777,21 @@ export class Relay {
         if (kind === ']' || kind === 'P' || kind === '_' || kind === '^' || kind === 'X') {
           this.join = 0;
           this.run = false;
-          this.str = { kind, buf: kind === ']' ? '' : null };
+          const st = { kind, buf: kind === ']' ? '' : null, hold: null };
+          this.str = st;
           const j = this._strScan(s, i + (c === 0x1b ? 2 : 1));
           if (this.str) {
             const upto = this.pend ? n - this.pend.length : n;
+            if (mayTitle(st)) {
+              if (i > keep) out.push(s.slice(keep, i));
+              st.hold = s.slice(i, upto);
+              return;
+            }
             if (upto > keep) out.push(s.slice(keep, upto));
             return;
           }
           len = j - i;
+          swap = titled(st, s.slice(i, j));
         } else {
           const end = c === 0x1b ? seqEnd(s, i) : csiEnd(s, i, i + 1);
           if (end < 0) {
@@ -774,6 +818,11 @@ export class Relay {
         out.push(this.inj);
         this.inj = '';
         keep = i;
+      }
+      if (swap !== null) {
+        if (i > keep) out.push(s.slice(keep, i));
+        out.push(swap);
+        keep = i + len;
       }
       if (pass === DROP) {
         if (i > keep) out.push(s.slice(keep, i));

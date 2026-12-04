@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Relay, logicalText } from '../src/relay.mjs';
+import { Relay, logicalText, titleText } from '../src/relay.mjs';
 import { preShapeArabic } from '../src/shaping.mjs';
 import { resolveLevels, visualOrder, paragraphLevel } from '../src/bidi.mjs';
 import { signature, shape } from '../src/transcript.mjs';
@@ -983,4 +983,41 @@ test('Claude Code on Windows: an item of a nested list keeps the letter Claude g
   const known = screen(relayed([`${cup(1, 1)}     a. ${claudeRow(text)}`], 60, 3, { visual: true, truth: truthOf([`1. ${text}`]) }), 60, 3).row(1);
   assert.equal(known, linux);
   assert.ok(linux.trimEnd().endsWith('.a'), linux);
+});
+
+const RLI = '\u2067';
+const PDI = '\u2069';
+const BEL = '\x07';
+
+test('a Persian tab title reads right to left in a tab bar that lays titles out left to right', () => {
+  const title = 'راهنمای نصب برنامه در Linux';
+  const fixed = `${ESC}]0;✳ ${RLI}${title}${PDI}${BEL}`;
+  assert.equal(relayed([`${ESC}]0;✳ ${title}${BEL}`], 40, 5).toString('utf8'), fixed);
+  assert.equal(relayed([`${ESC}]0;✳ ${title}${BEL}`], 40, 5, { visual: true }).toString('utf8'), fixed);
+  const r = new Relay({ cols: 40, rows: 5 });
+  const bytes = Buffer.from(`ab${ESC}]0;✳ ${title}${ESC}\\cd`, 'utf8');
+  const out = Buffer.concat([...bytes].map((b) => r.push(Buffer.from([b]))).concat([r.tick()]));
+  assert.equal(out.toString('utf8'), `ab${ESC}]0;✳ ${RLI}${title}${PDI}${ESC}\\cd`);
+  assert.equal(relayed([`x${ESC}]2;◐ ${title}`, `${BEL}y`], 40, 5).toString('utf8'), `x${ESC}]2;◐ ${RLI}${title}${PDI}${BEL}y`);
+  assert.equal(relayed([`${ESC}]1;گزارش ماهانه${BEL}`], 40, 5).toString('utf8'), `${ESC}]1;${RLI}گزارش ماهانه${PDI}${BEL}`);
+});
+
+test('a tab title is turned only when it reads right to left, as a line on screen would', () => {
+  assert.equal(titleText('✳ راهنمای نصب برنامه در Linux'), `✳ ${RLI}راهنمای نصب برنامه در Linux${PDI}`);
+  assert.equal(titleText('* Linux راهنمای نصب برنامه'), `* ${RLI}Linux راهنمای نصب برنامه${PDI}`);
+  assert.equal(titleText('✳ 2 فایل جدید'), `✳ ${RLI}2 فایل جدید${PDI}`);
+  for (const same of ['✳ Alpha-100 local coding agent harness', '✳ Fix the شمال label', `✳ ${RLI}گزارش${PDI}`, '✳ ', '']) assert.equal(titleText(same), same);
+});
+
+test('other string sequences pass through as they come, Persian or not', () => {
+  for (const chunks of [
+    [`${ESC}]8;;https://example.com/شمال${ESC}\\link${ESC}]8;;${ESC}\\`],
+    [`${ESC}]633;E;echo سلام دنیا;abc${BEL}ok`],
+    [`${ESC}]1`, `0;?${BEL}`],
+    [`${ESC}]0;سلام دنیا`, `\x18ok`],
+    [`${ESC}]0;${'x'.repeat(9000)}سلام`, `${BEL}`],
+    [`${ESC}Pq#0;سلام${ESC}\\`],
+  ]) {
+    assert.equal(relayed(chunks, 40, 5).toString('utf8'), chunks.join(''));
+  }
 });

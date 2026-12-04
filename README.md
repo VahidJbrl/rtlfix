@@ -67,7 +67,7 @@ npm install -g --prefix ~/.local github:VahidJbrl/rtlfix
 Without `git`, install the release archive instead:
 
 ```bash
-npm install -g https://github.com/VahidJbrl/rtlfix/archive/refs/tags/v1.4.25.tar.gz
+npm install -g https://github.com/VahidJbrl/rtlfix/archive/refs/tags/v1.4.26.tar.gz
 ```
 
 **Without npm**
@@ -121,7 +121,9 @@ if ($env:TERM_PROGRAM -eq 'vscode') {
 
 The aliases are safe in scripts and pipes: when its output is not a terminal, rtlfix simply runs the program unchanged. Inside an rtlfix session, a nested `rtlfix` runs the program directly too.
 
-On Windows, VS Code names each terminal tab. A Claude Code tab shows the title Claude Code gives its window; a tab running another program through rtlfix shows that program's name followed by `(rtlfix)`, such as `qwen (rtlfix)`. To have every tab show the title its program sets, such as the title Qwen Code gives a chat, set `"terminal.integrated.tabs.title": "${sequence}"` in VS Code's settings. rtlfix passes window titles through unchanged.
+On Windows, VS Code names each terminal tab. A Claude Code tab shows the title Claude Code gives its window; a tab running another program through rtlfix shows that program's name followed by `(rtlfix)`, such as `qwen (rtlfix)`. To have every tab show the title its program sets, such as the title Qwen Code gives a chat, set `"terminal.integrated.tabs.title": "${sequence}"` in VS Code's settings.
+
+rtlfix passes window titles through as the program sets them, on every platform, with one change: a title that reads right to left, such as a Persian conversation name, is marked as right-to-left text with two invisible characters, so VS Code and other terminals that lay out tab titles left to right show it in order. A status mark in front of the title, such as Claude Code's `✳`, stays in front.
 
 Piped text is handled line by line as it arrives: each line takes its own direction, colours stay on the words they belong to, and lines without right-to-left letters pass through byte for byte. On a terminal, right-to-left lines are aligned to the right; `--width <n>` wraps and aligns to n columns instead.
 
