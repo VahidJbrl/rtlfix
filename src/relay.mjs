@@ -1837,11 +1837,14 @@ export class Relay {
       return true;
     };
     const cps = cpsOf(cells);
-    const c = [undo(cps, 0), undo(cps, 1)];
+    const key = grid ? [...grid].map((x) => x - r0).sort((a, b) => a - b).join(',') : '';
+    const c = [undo(cps, 0, null, grid ? fits : null, key), undo(cps, 1, null, grid ? fits : null, key)];
     const ok = c.map((x) => x.ok && fits(x.levels));
     if (!ok[0] && !ok[1]) return null;
     const known = c[0].known !== c[1].known ? (c[0].known > c[1].known ? 0 : 1) : -1;
-    const level = known >= 0 && fits(c[known].levels) ? known : ok[0] !== ok[1] ? (ok[1] ? 1 : 0) : c[0].pen <= c[1].pen ? 0 : 1;
+    const plain = c.map((x, k) => ok[k] && !x.searched);
+    const lean = ok[0] && ok[1] ? c.map((x) => leftAligned(cells, x.levels)) : [0, 0];
+    const level = known >= 0 && fits(c[known].levels) ? known : ok[0] !== ok[1] ? (ok[1] ? 1 : 0) : plain[0] !== plain[1] ? (plain[1] ? 1 : 0) : c[0].pen !== c[1].pen ? (c[0].pen < c[1].pen ? 0 : 1) : lean[1] > lean[0] ? 1 : 0;
     const [nch, nat, org] = toLogical(ch, row.at, r0, cells, c[level].levels, cols);
     return { ch: nch, at: nat, org };
   }
@@ -2142,12 +2145,12 @@ const truthKey = (truth) => {
   return `${TRUTHS.get(truth)}.${truth.version}:`;
 };
 
-function undo(cps, p, hint = null) {
-  const key = truthKey(TRUTH) + p + (hint ? String.fromCodePoint(...hint) + '\n' : '') + String.fromCodePoint(...cps);
+function undo(cps, p, hint = null, fit = null, grid = '') {
+  const key = truthKey(TRUTH) + p + (hint ? String.fromCodePoint(...hint) + '\n' : '') + (fit ? grid + '\t' : '') + String.fromCodePoint(...cps);
   let found = UNDONE.get(key);
   if (!found) {
     if (UNDONE.size > 4000) UNDONE.clear();
-    found = fromVisual(cps, p, hint, TRUTH ? knownBy(TRUTH) : null);
+    found = fromVisual(cps, p, hint, TRUTH ? knownBy(TRUTH) : null, fit);
     UNDONE.set(key, found);
   }
   return found;
@@ -2323,6 +2326,32 @@ function cellsOf(ch, at, b0, b1, cols) {
 }
 
 const cpsOf = (cells) => cells.map((c) => c.ch.codePointAt(0));
+
+function leftAligned(cells, levels) {
+  let score = 0;
+  let lead = 0;
+  let trail = 0;
+  let text = false;
+  const close = () => {
+    if (text) score += (lead === 1 && trail > 1 ? 1 : 0) - (trail === 1 && lead > 1 ? 1 : 0);
+    lead = 0;
+    trail = 0;
+    text = false;
+  };
+  for (const k of visualOrder(levels)) {
+    const ch = cells[k].ch;
+    if (isColumnRule(ch)) close();
+    else if (isSpace(ch)) {
+      if (text) trail++;
+      else lead++;
+    } else {
+      text = true;
+      trail = 0;
+    }
+  }
+  close();
+  return score;
+}
 
 function toLogical(ch, at, b0, cells, levels, cols) {
   const nch = ch.slice();

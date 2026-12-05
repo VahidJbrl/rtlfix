@@ -1021,3 +1021,19 @@ test('other string sequences pass through as they come, Persian or not', () => {
     assert.equal(relayed(chunks, 40, 5).toString('utf8'), chunks.join(''));
   }
 });
+
+test('Claude Code on Windows: a table row that starts with an English cell keeps its Persian and number cells in their columns', () => {
+  const cells = [['Plan', 'توضیح', '2024', '2025'], ['Basic', 'طرح ساده (ماهانه)', '12.50% / 3.25%', '8.75% / 1.50%'], ['Pro', 'میانگین سه طرح', '15.00% / 4.10%', '9.20% / 2.05%']];
+  const w = cells[0].map((_, i) => Math.max(...cells.map((r) => r[i].length)));
+  const line = (l, m, r) => l + w.map((n) => '─'.repeat(n + 2)).join(m) + r;
+  const row = (r) => '│' + r.map((c, i) => ` ${c.padEnd(w[i])} `).join('│') + '│';
+  const rows = [line('┌', '┬', '┐'), row(cells[0]), line('├', '┼', '┤'), row(cells[1]), line('├', '┼', '┤'), row(cells[2]), line('└', '┴', '┘')];
+  const draw = (visual) => rows.map((r, y) => `${cup(y + 1, 1)}  ${visual ? claudeRow(r) : r}`).join('');
+  const linux = screen(relayed([draw(false)], 80, 8), 80, 8);
+  for (const truth of [null, truthOf(cells.map((r) => `| ${r.join(' | ')} |`))]) {
+    const windows = screen(relayed([draw(true)], 80, 8, { visual: true, truth }), 80, 8);
+    for (let y = 1; y <= rows.length; y++) assert.equal(windows.row(y), linux.row(y), rows[y - 1]);
+  }
+  assert.ok(linux.row(4).startsWith('  │ Basic │ '));
+  assert.ok(linux.row(4).endsWith(' │ 12.50% / 3.25% │ 8.75% / 1.50% │'));
+});

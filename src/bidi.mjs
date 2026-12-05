@@ -478,6 +478,7 @@ const SIGNS = new Set([0x2b, 0x2d, 0x2212]);
 const AFTER_DIGITS = new Set([0x25, 0x66a, 0x2030, 0x2031, 0xb0]);
 const BEFORE_DIGITS = new Set([0x24, 0x20ac, 0xa3, 0xa5, 0x20b9, 0x23]);
 const isDigitCp = (cp) => cp >= 0 && (bidiClass(cp) === EN || bidiClass(cp) === AN);
+const FIT_RUNS = 10;
 const LINKS = new Set([0x2d, 0x5f, 0x2f, 0x5c, 0x2e, 0x3a, 0x2b]);
 const words = (list) => new Set(list.split(' '));
 const MONTHS = words('january february march april may june july august september october november december ' +
@@ -754,7 +755,7 @@ function plausible(cps, t0, known) {
   return found === null ? 4 : found ? 8 : 0;
 }
 
-export function fromVisual(cps, p, hint = null, known = null) {
+export function fromVisual(cps, p, hint = null, known = null, fit = null) {
   const t0 = classesOf(cps);
   for (let k = 0; k < t0.length; k++) {
     if (t0[k] === BN) t0[k] = ON;
@@ -800,7 +801,30 @@ export function fromVisual(cps, p, hint = null, known = null) {
       }
     }
   }
-  return { levels: pick.levels, ok: pick.ok, pen: pick.pen, full: pick.full, known: score };
+  let searched = false;
+  if (fit && !(pick.ok && fit(pick.levels)) && open.length <= FIT_RUNS) {
+    let best = null;
+    let most = 0;
+    for (const swappedFirst of both) {
+      for (let mask = 0; mask < 1 << open.length; mask++) {
+        const flip = runs.map(() => 0);
+        open.forEach((i, bit) => { if ((mask >> bit) & 1) flip[i] = 1; });
+        const c = tryVisual(cps, t0, p, runs, flip, swappedFirst, hint);
+        if (!c.ok || !fit(c.levels)) continue;
+        const k = (known && known(c.text)) || 0;
+        if (!best || k > most || (k === most && better(c, best))) {
+          best = c;
+          most = k;
+        }
+      }
+    }
+    if (best) {
+      pick = best;
+      score = most;
+      searched = true;
+    }
+  }
+  return { levels: pick.levels, ok: pick.ok, pen: pick.pen, full: pick.full, known: score, searched };
 }
 
 const CODE = new Set([0x3d, 0x3b, 0x7b, 0x7d, 0x3c, 0x3e]);

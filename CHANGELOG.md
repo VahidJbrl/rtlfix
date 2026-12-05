@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.29 (2026-12-05)
+
+On Windows, a table row that starts with an English cell keeps its Persian and number cells in their columns.
+
+- Claude Code on Windows reorders each table row as one line, column lines included. In a row such as `| Basic | طرح ساده (ماهانه) | 12.50% / 3.25% | 8.75% / 1.50% |`, the first cell is English, so the row counts as left to right, and everything from the Persian cell to the last number becomes one right-to-left run: the cells came out in reverse order, the numbers swapped places and the percent signs landed in front of them. A header such as `| Plan | توضیح | 2024 | 2025 |` came out with its years in reverse order the same way. rtlfix turned such a row back only when it found it in Claude Code's session file, so a window started before 1.4.24, or a table that is not in that file, kept the scrambled row.
+- rtlfix now also uses the table itself: of the readings that Claude Code would have drawn exactly as it did, it takes one that puts every column line where the border line above or below the row has a junction. Such rows now come out right with or without the session file. When both directions fit, a reading found the usual way is preferred over one found only by this search, and then a reading whose cells start right after the column line, as Claude Code lays out a cell.
+- Linux and macOS are unchanged: there Claude Code does not reorder anything.
+- A Claude Code window started before a new version of rtlfix was installed keeps the version it started with. Restart it, for example with `claude --resume`, to use the new one.
+
 ## 1.4.28 (2026-12-04)
 
 In Claude Code's fullscreen mode on Linux and macOS, the mouse wheel scrolls as far and as fast as it does in VS Code without rtlfix.

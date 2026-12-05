@@ -67,7 +67,7 @@ npm install -g --prefix ~/.local github:VahidJbrl/rtlfix
 Without `git`, install the release archive instead:
 
 ```bash
-npm install -g https://github.com/VahidJbrl/rtlfix/archive/refs/tags/v1.4.28.tar.gz
+npm install -g https://github.com/VahidJbrl/rtlfix/archive/refs/tags/v1.4.29.tar.gz
 ```
 
 **Without npm**
@@ -147,7 +147,7 @@ Claude Code reorders right-to-left text by itself when it detects VS Code, but w
 
 Claude Code also uses that hint to choose how far the mouse wheel scrolls in fullscreen mode: in VS Code a notch moves three lines, and a fast spin moves up to 36 lines per notch. Without the hint it moved three lines at most and one line per notch while the wheel spun fast. Claude Code has no setting for this, so on Linux and macOS rtlfix gives each notch the distance Claude Code scrolls in VS Code by passing the wheel event on as many times as that takes. Lists that move one item per notch, such as `/resume`, `/model` and `/config`, get the wheel unchanged. A speed you set with `/scroll-speed`, or acceleration turned off with `wheelScrollAccelerationEnabled`, is followed.
 
-On Windows, Claude Code always reorders right-to-left text itself. There rtlfix leaves Claude Code's settings alone and turns each line back into reading order before drawing it. Claude Code uses the Unicode bidirectional algorithm without mirroring brackets, so rtlfix tries both directions, keeps the reading order that Claude Code would have drawn exactly as it did, and among those prefers the one with brackets, punctuation, percent signs, dates and units in their usual places. A table row is turned back as a whole, because Claude Code reorders it as one line.
+On Windows, Claude Code always reorders right-to-left text itself. There rtlfix leaves Claude Code's settings alone and turns each line back into reading order before drawing it. Claude Code uses the Unicode bidirectional algorithm without mirroring brackets, so rtlfix tries both directions, keeps the reading order that Claude Code would have drawn exactly as it did, and among those prefers the one with brackets, punctuation, percent signs, dates and units in their usual places. A table row is turned back as a whole, because Claude Code reorders it as one line, and rtlfix takes a reading that puts every column line where the border line next to the row has a junction, so the cells stay in their columns.
 
 In a line that mixes Persian and English, two different original orders can come out of Claude Code's reordering exactly the same, so no rule about the line itself can always tell them apart. rtlfix therefore checks each line against Claude Code's own record of the conversation, the session file it keeps under `~/.claude/projects`, and takes the order that is written there. rtlfix reads the latest part of the file first and the rest of it in the background, newest part first, so answers from earlier in a long conversation, or one you resumed, are checked too. The file is only read, never changed, and nothing leaves your machine. Claude Code saves an answer when it is complete; a line drawn while the answer was still coming in is drawn again at that moment if it was wrong.
 
