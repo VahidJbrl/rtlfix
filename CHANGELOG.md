@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.30 (2026-12-16)
+
+On Windows, a wrapped line that starts with an English word reads right to left even when Claude Code's session file does not settle it.
+
+- Claude Code on Windows gives each line the direction of its first letter, so a line of a Persian question, choice or paragraph that starts with an English word, such as `Atlas فهرست کتاب های تازه را از سه فروشگاه می گیرد`, is laid out left to right, and its two possible original orders look the same on screen. rtlfix takes the order from Claude Code's session file. When the file did not settle it, the line came out with the English word on the left and the rest of the sentence in the wrong order, and a line inside a description took the direction of the line above it.
+- rtlfix now also reads a sign Claude Code leaves on lines it wraps: it keeps the space after the last word, and a line it turns around as right to left carries that space at its start. A wrapped line without that space, narrower than another line of the same paragraph, whose next line could not have fitted its first word on it, was laid out left to right, and rtlfix now reads it that way. This comes before the older rule that gave such a line the direction of the line above it, which stays for the last line of a paragraph.
+- A line that fills the whole width of a question has no room for that space. It is read the same way unless the next line starts with an English word too, as when a name such as `Claude Code` is split between the two lines.
+- When rtlfix reads the session file while Claude Code is still writing it, it now uses only the bytes that were really read and stops at any byte not yet written, so no line of the file is skipped.
+- A Claude Code window started before a new version of rtlfix was installed keeps the version it started with. Restart it, for example with `claude --resume`, to use the new one.
+
 ## 1.4.29 (2026-12-05)
 
 On Windows, a table row that starts with an English cell keeps its Persian and number cells in their columns.

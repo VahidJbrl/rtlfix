@@ -214,3 +214,26 @@ test('read back from earlier in a session, thinking and tool text keep only thei
   assert.deepEqual(textsOf(entry, 12).map((t) => t.length), [12, 100, 5, 12]);
   assert.deepEqual(textsOf(entry).map((t) => t.length), [80, 100, 5, 80]);
 });
+
+test('bytes the file does not hold yet are read again later, and stray zero bytes do not hide the answer after them', () => {
+  const { cwd, cfg, dir, env, done } = setup();
+  try {
+    const since = Date.now();
+    mkdirSync(join(cfg, 'sessions'), { recursive: true });
+    writeFileSync(join(cfg, 'sessions', '7.json'), JSON.stringify({ sessionId: 's7', cwd, startedAt: since }));
+    const file = join(dir, 's7.jsonl');
+    writeFileSync(file, answer('اولین پاسخ آزمایشی همین جاست'));
+    const t = new Transcript({ cwd, env, since });
+    t.refresh();
+    assert.equal(t.knows('اولین پاسخ آزمایشی'), 2);
+    const before = [...t.files.values()][0].offset;
+    appendFileSync(file, Buffer.alloc(64));
+    t.refresh();
+    assert.equal([...t.files.values()][0].offset, before);
+    appendFileSync(file, answer('دومین پاسخ بعد از صفرها آمده است'));
+    t.refresh();
+    assert.equal(t.knows('دومین پاسخ بعد از صفرها'), 2);
+  } finally {
+    done();
+  }
+});

@@ -1778,6 +1778,51 @@ export class Relay {
     return this._goto(y, 0) + cells;
   }
 
+  _paragraph(y, a, b, whole) {
+    const cols = this.cols;
+    const start = (row) => {
+      if (!whole && !isColumnRule(row.ch[a - 1])) return [-1, false];
+      if (whole) {
+        const [m0, , b0] = leadOf(row.ch, row.at, 0, cols, true);
+        return m0 < cols ? [b0, b0 > m0 && !isEdge(row.ch[m0])] : [-1, false];
+      }
+      let x = a;
+      while (x < b && (row.ch[x] === '' || isSpace(row.ch[x]))) x++;
+      return x < b ? [x, false] : [-1, false];
+    };
+    const end = (row) => {
+      let x = b;
+      while (x > a && (row.ch[x - 1] === '' || isSpace(row.ch[x - 1]))) x--;
+      return x;
+    };
+    const [vb, lead] = start(this.scr[y]);
+    if (vb < 0) return null;
+    const near = (x) => x >= vb - 1 && x <= vb + 1;
+    const up = [];
+    for (let k = y - 1; k >= 0 && y - k < 60 && !lead; k--) {
+      const [x, head] = start(this.scr[k]);
+      if (x < 0 || !near(x)) break;
+      up.push({ row: this.scr[k], x, head });
+      if (head) break;
+    }
+    const down = [];
+    for (let k = y + 1; k < this.rows && k - y < 60; k++) {
+      const [x, head] = start(this.scr[k]);
+      if (x < 0 || head || !near(x)) break;
+      down.push({ row: this.scr[k], x });
+    }
+    if (!down.length) return null;
+    const all = up.concat(down);
+    return {
+      next: down[0].row,
+      last: down[down.length - 1].x,
+      low: Math.min(...all.map((r) => r.x)),
+      top: Math.max(...all.map((r) => end(r.row))),
+      a,
+      b,
+    };
+  }
+
   _grid(y, r0, r1) {
     const edges = (ch) => {
       if (!isJunction(ch[r0]) || !isJunction(ch[r1 - 1])) return null;
@@ -1883,7 +1928,9 @@ export class Relay {
         const whole = a === 0 && (x === cols || (edge && x === cols - 1));
         const cell = !whole && above && above.segs ? above.segs.find((g) => g.a === a && g.b === x) : null;
         const inner = this.visual && !src && !whole && a > 0 && this.scr[y] === row && (x < cols ? this._boxed(y, a - 1, x + 1) : a === 1);
-        layoutSegment(row, a, x, whole, dch, dat, maps, cursorX, whole ? above : cell, whole ? below : null, cols, this.visual, this.markCells, src, this.drawn, inner, whole ? row.ctx : 0, false, whole ? keep : -1);
+        const bar = !whole && a > 0 && (x === cols || (edge && x === cols - 1)) && isColumnRule(lay.ch[a - 1]);
+        const para = this.visual && !src && (whole || bar) && this.scr[y] === row ? this._paragraph(y, a, x, whole) : null;
+        layoutSegment(row, a, x, whole, dch, dat, maps, cursorX, whole ? above : cell, whole ? below : null, cols, this.visual, this.markCells, src, this.drawn, inner, whole ? row.ctx : 0, false, whole ? keep : -1, para);
       }
       a = x + 1;
     }
@@ -2236,6 +2283,28 @@ function markAt(row, cols) {
   return m0 < cols && b0 > m0 ? m0 : -1;
 }
 
+function wrapped(para, vb, v1) {
+  return Boolean(para) && para.last === vb && para.low >= vb && v1 < para.top && wraps(para, v1);
+}
+
+function opensLtr(para) {
+  const [first] = strongEnds(para.next.ch, para.a, para.b);
+  return first === 0;
+}
+
+function wraps(para, v1) {
+  const ch = para.next.ch;
+  let a = para.a;
+  while (a < para.b && (ch[a] === '' || isSpace(ch[a]))) a++;
+  let b = para.b;
+  while (b > a && (ch[b - 1] === '' || isSpace(ch[b - 1]))) b--;
+  let l = a;
+  while (l < b && !isSpace(ch[l])) l++;
+  let r = b;
+  while (r > l && !isSpace(ch[r - 1])) r--;
+  return a < b && v1 + 1 + Math.min(l - a, b - r || l - a) > para.top;
+}
+
 function continues(row, x0, cols) {
   const [m0, , b0] = leadOf(row.ch, row.at, 0, cols, true);
   return m0 < cols && b0 === m0 && m0 >= x0 && m0 <= x0 + 2;
@@ -2370,7 +2439,7 @@ function toLogical(ch, at, b0, cells, levels, cols) {
   return [nch, nat, org];
 }
 
-function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, cols, visual = false, markCells = false, src = null, epoch = -2, inner = false, ctx = 0, tight = false, keep = -1) {
+function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, cols, visual = false, markCells = false, src = null, epoch = -2, inner = false, ctx = 0, tight = false, keep = -1, para = null) {
   const { cmap, vmap, lmap, lch } = maps;
   let ch = src ? src.ch : row.ch;
   let at = src ? src.at : row.at;
@@ -2440,6 +2509,7 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
           const p1 = agree(c[1].levels);
           if (p0 !== p1 && Math.max(p0, p1) > 2) return p0 > p1 ? 0 : 1;
         }
+        if (first === 0 && last === 1 && wrapped(para, vb, v1)) return 0;
         if (first === 0 && vb > v0 && dotLead(ch, v0, vj)) return 0;
         if (first === 0 && last === 1 && vb > v0 && joinerFirst(cells, c[1].levels)) return 0;
         if (whole && above && above.shown && above.soft && first === 0 && last === 1) return 1;
@@ -2448,7 +2518,8 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
         open = true;
         const vote = edgeVote(ch, vb, 1) + edgeVote(ch, v1 - 1, -1) + stopVote(ch, vb, v1);
         if (vote) return vote > 0 ? 1 : 0;
-        return whole && below && continues(below, x0, cols) && !roomFor(below, v1, cols) ? 0 : 1;
+        if (!whole) return para && para.last === vb && para.low >= vb && wraps(para, v1) && !opensLtr(para) ? 0 : 1;
+        return below && continues(below, x0, cols) && !roomFor(below, v1, cols) ? 0 : 1;
       }, hint);
       if (before && vb > v0 && !pick.full) {
         let s = vj;

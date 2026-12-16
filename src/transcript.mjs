@@ -207,20 +207,23 @@ export class Transcript {
       Object.assign(f, this._fresh());
     }
     if (size === f.offset) return false;
-    const len = Math.min(size - f.offset, STEP);
-    const buf = Buffer.alloc(len);
+    let buf = Buffer.alloc(Math.min(size - f.offset, STEP));
     let fd;
+    let got = 0;
     try {
       fd = openSync(file, 'r');
-      readSync(fd, buf, 0, len, f.offset);
+      got = readSync(fd, buf, 0, buf.length, f.offset);
     } catch {
       return false;
     } finally {
       if (fd !== undefined) closeSync(fd);
     }
+    while (got > 0 && buf[got - 1] === 0) got--;
+    if (got <= 0) return false;
+    buf = buf.subarray(0, got);
     const at = f.offset;
-    f.offset += len;
-    let data = Buffer.concat([f.rest, buf]);
+    f.offset += got;
+    let data = Buffer.concat([f.rest, buf.includes(0) ? Buffer.from(buf.filter((x) => x !== 0)) : buf]);
     if (f.skip) {
       const nl = data.indexOf(10);
       if (nl < 0) {
@@ -260,11 +263,12 @@ export class Transcript {
 
   _past(file, f) {
     const start = Math.max(0, f.back - BACK);
-    const buf = Buffer.alloc(f.back - start);
+    let buf = Buffer.alloc(f.back - start);
     let fd;
     try {
       fd = openSync(file, 'r');
-      readSync(fd, buf, 0, buf.length, start);
+      const got = readSync(fd, buf, 0, buf.length, start);
+      if (got < buf.length) buf = buf.subarray(0, got);
     } catch {
       f.back = 0;
       return false;

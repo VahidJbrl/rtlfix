@@ -1037,3 +1037,39 @@ test('Claude Code on Windows: a table row that starts with an English cell keeps
   assert.ok(linux.row(4).startsWith('  │ Basic │ '));
   assert.ok(linux.row(4).endsWith(' │ 12.50% / 3.25% │ 8.75% / 1.50% │'));
 });
+
+test('Claude Code on Windows: wrapped question and choice lines that start with an English word read right to left without the session file', () => {
+  const wrapRows = (text, width) => {
+    const rows = [];
+    let cur = '';
+    for (const word of text.split(' ')) {
+      if (!cur) cur = word;
+      else if (cur.length + 1 + word.length <= width) cur += ` ${word}`;
+      else {
+        rows.push(cur.length + 1 <= width ? `${cur} ` : cur);
+        cur = word;
+      }
+    }
+    rows.push(cur);
+    return rows;
+  };
+  const question = 'Atlas فهرست کتاب های تازه را از سه فروشگاه می گیرد و هر روز آن ها را مرتب می کند، برای همین نیمی از وقت آن صرف صفحه های قدیمی می شود. این کار را کم کنیم؟';
+  const description = 'همه وقت خواندن صرف صفحه های تازه می شود و فهرست کتاب ها در برگه Nova زودتر به روز می شود، ولی صفحه های قدیمی دیگر خوانده نمی شوند.';
+  for (const cols of [60, 72]) {
+    const lines = (visual) => {
+      const v = (s) => (visual ? claudeRow(s) : s.trimEnd());
+      const rows = [`  Ask · ${v('صفحه ها')}`, ''];
+      for (const r of wrapRows(question, cols - 6)) rows.push(`  │ ${v(r)}`);
+      rows.push(`  ❯ 1. ${v('فقط صفحه های تازه')}`);
+      for (const r of wrapRows(description, cols - 8)) rows.push(`       ${v(r)}`);
+      rows.push('    2. Type something else');
+      return rows;
+    };
+    const draw = (visual) => [frame(lines(visual).map((l, i) => `${cup(i + 1, 1)}${ESC}[2K${l}`).join(''))];
+    const n = lines(false).length + 1;
+    const linux = screen(relayed(draw(false), cols, n), cols, n);
+    const windows = screen(relayed(draw(true), cols, n, { visual: true }), cols, n);
+    assert.match(linux.row(3), / Atlas$/);
+    for (let y = 2; y <= n; y++) assert.equal(windows.row(y), linux.row(y), `${cols} columns, row ${y}`);
+  }
+});

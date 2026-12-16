@@ -67,7 +67,7 @@ npm install -g --prefix ~/.local github:VahidJbrl/rtlfix
 Without `git`, install the release archive instead:
 
 ```bash
-npm install -g https://github.com/VahidJbrl/rtlfix/archive/refs/tags/v1.4.29.tar.gz
+npm install -g https://github.com/VahidJbrl/rtlfix/archive/refs/tags/v1.4.30.tar.gz
 ```
 
 **Without npm**
@@ -182,7 +182,7 @@ No. rtlfix only rewrites the bytes on their way to your screen.
 - When you make the terminal narrower, VS Code re-wraps the lines already in the scrollback, which can split right-to-left lines there. What is on screen is redrawn correctly.
 - Something an agent draws on top of a line of text, such as a floating hint, is laid out together with that line.
 - Tables keep their left-to-right column order; the text inside each cell is laid out right to left.
-- On Windows, Claude Code has already reordered each line by the time rtlfix sees it, and rtlfix works the original order back out, checking it against Claude Code's session file once the answer is saved. Until then, and for text that is not in that file, such as what you are typing or very short lines like `Hello سلام`, it goes by the line itself and what the line held a moment before. In Claude Code's classic renderer, a line that scrolled out of the window before the answer was saved keeps that first reading. In a very long conversation, rtlfix keeps about three million letters of right-to-left text from the session file, and answers older than that are judged by the line alone.
+- On Windows, Claude Code has already reordered each line by the time rtlfix sees it, and rtlfix works the original order back out, checking it against Claude Code's session file once the answer is saved. Until then, and for text that is not in that file, such as what you are typing or very short lines like `Hello سلام`, it goes by the line itself, the lines around it and what the line held a moment before. In Claude Code's classic renderer, a line that scrolled out of the window before the answer was saved keeps that first reading. In a very long conversation, rtlfix keeps about three million letters of right-to-left text from the session file, and answers older than that are judged by the line alone.
 - On Windows, when the terminal itself runs on the console built into Windows, that console gives marks such as the tanvin in «مثلاً» a column of their own. rtlfix leaves room for them, so right-aligned lines with such marks end a few columns short of the edge.
 - On Windows, in VS Code's terminal, a line that reaches the right edge is drawn without marks such as the tanvin in «مثلاً», because VS Code's console counts each mark as a column when it redraws a line and would otherwise lose a line below it.
 - Outside VS Code and similar editors, for example in Windows Terminal, rtlfix uses the console host built into Windows. That console counts the Persian half-space (ZWNJ) as a column, which can shift parts of Claude Code's screen when an answer contains half-spaces.
