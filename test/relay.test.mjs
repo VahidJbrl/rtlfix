@@ -496,7 +496,7 @@ test('a number stays in front of the English words that follow it, as in a stree
 
 test('Claude Code on Windows: a number after an English name stays after it', () => {
   const t = screen(relayed([`${cup(1, 1)}  .Misc ۴ و Notes ۱، Photos ۲ ،۱ ${rev('پوشه اصلی')}`], 60, 2, { visual: true }), 60, 2);
-  const line = `.Misc ۴ ${joined('و')} Notes ۱، Photos ۲ ،۱ ${joined('پوشه اصلی')}`;
+  const line = `.۴ Misc ${joined('و')} ۲ Photos ،۱ Notes ،۱ ${joined('پوشه اصلی')}`;
   assert.equal(t.row(1), ' '.repeat(58 - line.length) + line);
 });
 
@@ -896,6 +896,109 @@ test('a number after an English word and a Persian comma stays with the Persian 
     const windows = screen(relayed([`${cup(1, 1)}  - ${claudeShown(text)}`], 80, 2, { visual: true }), 80, 2);
     assert.ok(linux.row(1).includes(part), linux.row(1));
     assert.equal(windows.row(1), linux.row(1));
+  }
+});
+
+const RLM = '\u200f';
+const unmarked = (s) => s.replace(/[\u200e\u200f]/g, '');
+const both = (text, cols = 80, truth = null) => {
+  const linux = screen(relayed([`${cup(1, 1)}  - ${unmarked(text)}`], cols, 2), cols, 2).row(1);
+  const windows = screen(relayed([`${cup(1, 1)}  - ${unmarked(claudeShown(text))}`], cols, 2, { visual: true, truth }), cols, 2).row(1);
+  return { linux, windows };
+};
+
+test('a number in Persian digits next to an English word reads right to left with the Persian words', () => {
+  const cases = [
+    ['از روش Atlas ۲٫۴ تا ۲٫۸ برابر کمتر است؛', `؛${joined('برابر کمتر است')} ۲٫۸ ${joined('تا')} ۲٫۴ Atlas ${joined('از روش')} -`],
+    ['از NovaKitV2 ۵٫۱ تا ۵٫۶ برابر کمتر است.', `.${joined('برابر کمتر است')} ۵٫۶ ${joined('تا')} ۵٫۱ NovaKitV2 ${joined('از')} -`],
+    ['بخش CI: ۴۰ تست قبول شد.', `.${joined('تست قبول شد')} ۴۰ :CI ${joined('بخش')} -`],
+    ['سهم Nova (۳ از ۵) است، با N = ۵۰: ۲ برابر.', `.${joined('برابر')} ۲ :۵۰ = N ${joined('با')} ،${joined('است')} (۵ ${joined('از')} ۳) Nova ${joined('سهم')} -`],
+    ['حجم ۱۲ MB است', `${joined('است')} MB ۱۲ ${joined('حجم')} -`],
+  ];
+  for (const [text, line] of cases) {
+    const { linux, windows } = both(text);
+    assert.equal(linux.trim(), line);
+    assert.equal(windows, linux);
+  }
+});
+
+test('Claude Code on Windows: a direction mark it applied before a number and then dropped keeps its effect', () => {
+  for (const digits of ['۲٫۴ تا ۲٫۸', '2.4 تا 2.8']) {
+    const text = `از روش Atlas ${RLM}${digits} برابر کمتر است.`;
+    const [first, last] = digits.split(' تا ');
+    const line = `.${joined('برابر کمتر است')} ${last} ${joined('تا')} ${first} Atlas ${joined('از روش')} -`;
+    assert.equal(both(text).windows.trim(), line);
+    assert.equal(both(text, 80, truthOf([text])).windows.trim(), line);
+  }
+  const start = both(`Atlas ${RLM}2.4 تا 2.8 برابر کمتر است.`).windows.trim();
+  assert.equal(start, `.${joined('برابر کمتر است')} 2.8 ${joined('تا')} 2.4 Atlas -`);
+});
+
+test('numbers in Latin digits and English sentences keep their order next to English words', () => {
+  const cases = [
+    ['کارت GPU 1 آزاد و Windows 11 نصب است.', `.${joined('نصب است')} Windows 11 ${joined('آزاد و')} GPU 1 ${joined('کارت')} -`],
+    ['مقدار P کمتر است (it should be ۳/۴ here). تمام شد.', `(it should be ۳/۴ here)`],
+    ['بند T۲ و مدل ۷B و GPT-۴ آماده است', `GPT-۴ ${joined('و')} ۷B ${joined('و مدل')} T۲`],
+  ];
+  for (const [text, part] of cases) {
+    const { linux, windows } = both(text);
+    assert.ok(linux.includes(part), linux);
+    assert.equal(windows, linux);
+  }
+});
+
+test('a number written into an English word, and a range or size in front of one, stay whole', () => {
+  const cases = [
+    ['مدل 4-bit است', '4-bit'], ['فایل 03_notes.pdf آماده است', '03_notes.pdf'], ['بند 12(b) است', '12(b)'],
+    ['قیمت $1.99/lb است', '$1.99/lb'], ['قیمت ($3.00/lb) است', '($3.00/lb)'], ['دمای 25°C است', '25°C'], ['بودجه $40K است', '$40K'],
+    ['ساعت 3-4 PM است', '3-4 PM'], ['حافظه 2×32 GB است', '2×32 GB'], ['کد 10-2040 Beta Office است', '10-2040 Beta Office'],
+  ];
+  for (const [text, whole] of cases) {
+    const { linux } = both(text);
+    assert.ok(linux.includes(` ${whole} `), linux);
+    const known = both(`${text} و این جمله در فایل هست`, 80, truthOf([`${text} و این جمله در فایل هست`]));
+    assert.equal(known.windows, known.linux, text);
+  }
+  const many = 'مدل 4-bit و فایل 03_notes.pdf و بند 12(b) با قیمت $1.99/lb و دمای 25°C ثبت شد.';
+  const known = both(many, 100, truthOf([many]));
+  assert.ok(known.linux.includes(' 4-bit ') && known.linux.includes(' 03_notes.pdf '), known.linux);
+  assert.equal(known.windows, known.linux);
+});
+
+test('dates, phone numbers and signed numbers in a Persian line read as they are written', () => {
+  const cases = [
+    ['مهلت 2030-04-15 و تلفن (212) 555-1234 است.', ['2030-04-15', '(212) 555-1234']],
+    ['سود -1.25% و قیمت $99.99 شد، بین 2001-2015.', ['-1.25%', '$99.99', '2001-2015']],
+    [`سود \u200e+2.5% و قیمت \u200e$200 در ماه است.`, ['+2.5%', '$200']],
+  ];
+  for (const [text, parts] of cases) {
+    const { linux, windows } = both(text);
+    const known = both(text, 80, truthOf([text]));
+    for (const part of parts) for (const row of [linux, windows, known.windows]) assert.ok(row.includes(part), `${part} in ${row}`);
+    assert.equal(known.windows, linux);
+  }
+});
+
+test('an item of a nested list that starts with an English word keeps its letter at the right margin', () => {
+  const rows = ['● فهرست کارها:', '  - بخش اول:', '    a. Atlas Nova؛', '    b. آزمون Atlas تا نیمه شب؛', '    c. T5 و T6 تا فردا.', '    iv. Beta'];
+  const draw = (f) => [rows.map((r, y) => {
+    const [, head, text] = /^(\s*(?:\S+\s+)?)(.*)$/.exec(r);
+    return `${cup(y + 1, 1)}${head}${f(text)}`;
+  }).join('')];
+  const linux = screen(relayed(draw((t) => t), 60, 8), 60, 8);
+  const windows = screen(relayed(draw(claudeShown), 60, 8, { visual: true }), 60, 8);
+  assert.equal(linux.row(3).trim(), '؛Atlas Nova .a');
+  assert.equal(linux.row(5).trim(), `.${joined('تا فردا')} T6 ${joined('و')} T5 .c`);
+  assert.equal(linux.row(6).trim(), 'Beta .iv');
+  for (const y of [3, 4, 5, 6]) {
+    assert.equal(linux.row(y).length, linux.row(4).length);
+    assert.equal(windows.row(y), linux.row(y));
+  }
+});
+
+test('a name at the start of a list item keeps the sign in front of it', () => {
+  for (const [name, text] of [['/start', '/start کار می کند.'], ['--fast', '--fast را گذاشتم.'], ['@nova', '@nova نوشت.'], ['.NET', '.NET نصب است.']]) {
+    assert.ok(both(text).linux.endsWith(` ${name} -`), both(text).linux);
   }
 });
 

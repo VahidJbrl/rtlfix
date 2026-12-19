@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.31 (2026-12-19)
+
+Numbers in Persian lines stand where they belong and keep the form they are written in.
+
+- A number in Persian digits that follows an English word reads with the Persian words after it. In `از روش Atlas ۲٫۴ تا ۲٫۸ برابر کمتر است` the `۲٫۴` was drawn to the right of `Atlas`, so read right to left the line seemed to say `از روش ۲٫۴ Atlas تا ۲٫۸`, and `بخش CI: ۴۰ تست قبول شد` came out the same way. The Unicode rules make Persian digits part of an English word in front of them, while the Arabic digits `٠` to `٩` stay with the right-to-left text; rtlfix now treats both sets alike. A number in Persian digits in front of an English word, such as `۱۲ MB`, reads right to left again as well: 1.4.4 had turned these pairs around together with the street addresses and dates in Latin digits it was made for.
+- A number in Latin digits keeps the form it is written in. After a Persian word, `2030-04-15` was drawn as `15-04-2030`, `212-555-1234` as `1234-555-212`, `2001-2015` as `2015-2001`, `-1.25%` as `%1.25-` and `$99.99` as `99.99$`. This covers signs, currency and percent signs, dates, phone numbers, ranges and sizes such as `24×36`. A sign written after the number, as in `0.5%-`, still goes to its left, and numbers in Persian digits keep the usual Persian order.
+- A number written into an English word stays whole: `4-bit` was drawn as `bit-4`, `12(b)` as `(b)12`, `03_notes.pdf` as `notes.pdf_03` and `25°C` as `C°25`. A range in front of an English word moves as a whole, so `3-4 PM` no longer turns into `4 PM-3`.
+- In a nested list, an item that starts with an English word keeps its letter at the right margin. `a. Atlas` was drawn as one English phrase, with the letter on the left of the text.
+- Claude Code drops the invisible direction marks in an answer, such as one the author put in front of `۲٫۴` to hold it in place. On Windows it applies them before it drops them, and rtlfix now recognizes a line that only such a mark can explain and keeps its order.
+- Names with a number in Latin digits, such as `GPU 1` or `Windows 11`, street addresses, and numbers inside English sentences are drawn as before. All of this applies on Linux, macOS and Windows alike.
+- A Claude Code window started before a new version of rtlfix was installed keeps the version it started with. Restart it, for example with `claude --resume`, to use the new one.
+
 ## 1.4.30 (2026-12-16)
 
 On Windows, a wrapped line that starts with an English word reads right to left even when Claude Code's session file does not settle it.

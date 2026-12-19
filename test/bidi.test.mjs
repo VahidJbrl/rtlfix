@@ -119,6 +119,68 @@ test('a number between English and Persian is read back where it belongs', () =>
   }
 });
 
+test('Persian digits read in Persian order next to English words, Latin digits stay with the English words', () => {
+  const cases = [
+    ['از Atlas ۲٫۴ تا ۲٫۸ برابر', `${rev('برابر')} ۲٫۸ ${rev('تا')} ۲٫۴ Atlas ${rev('از')}`],
+    ['حجم ۱۲ MB است', `${rev('است')} MB ۱۲ ${rev('حجم')}`],
+    ['پوشه Notes ۱، Photos ۲ خالی', `${rev('خالی')} ۲ Photos ،۱ Notes ${rev('پوشه')}`],
+    ['متن it is ۳ here است', `${rev('است')} it is ۳ here ${rev('متن')}`],
+    ['مدل GPT-۴ و ۷B است', `${rev('است')} ۷B ${rev('و')} GPT-۴ ${rev('مدل')}`],
+    ['کارت GPU 1 آزاد', `${rev('آزاد')} GPU 1 ${rev('کارت')}`],
+    ['آدرس 12 E Main St است', `${rev('است')} 12 E Main St ${rev('آدرس')}`],
+  ];
+  for (const [logical, visual] of cases) assert.equal(reorderLine(logical, 1), visual);
+  assert.equal(reorderLine('it has ۳ items', 0), 'it has ۳ items');
+  assert.equal(shown('از Atlas ۲٫۴ تا', 1), `${rev('تا')} Atlas ۲٫۴ ${rev('از')}`);
+});
+
+test('a number joined to an English word by a sign stays whole, and so does a range in front of an English word', () => {
+  for (const whole of ['4-bit', '03_notes.pdf', '12(b)', '$1.99/lb', '25°C', '-5°C', '+5°C', '10/12/data.csv', '8-10GB', '3-4 PM', '2×32 GB']) {
+    assert.equal(reorderLine(`مدل ${whole} است`), `${rev('است')} ${whole} ${rev('مدل')}`, whole);
+  }
+  assert.equal(reorderLine('نسخه 3.5 است'), `${rev('است')} 3.5 ${rev('نسخه')}`);
+  assert.equal(reorderLine('بازه 5-داده است'), `${rev('است')} ${rev('داده')}-5 ${rev('بازه')}`);
+});
+
+test('a number in Latin digits keeps its signs, parts and groups in the order they are written', () => {
+  const whole = ['2030-04-15', '212-555-1234', '(212) 555-1234', '+1 212 555 1234', '0912 345 6789', '1234 5678 1234 5678', '2001-2015', '2003\u20132005', '24\u00d736', '30 \u00d7 20 \u00d7 10',
+    '7.5\u21926.5', '7.5 \u2192 6.5', '-4.25', '+0.25%', '\u22120.5%', '\u00b10.5', '~20', '<5', '$99.99', '-$5.5', '$10-$20', '95%', '#1123', '25\u00b0', '3/8', '10:30'];
+  for (const n of whole) {
+    assert.equal(reorderLine(`سود ${n} است`), `${rev('است')} ${n} ${rev('سود')}`, n);
+    assert.equal(reorderLine(`سود «${n}»، خوب`), `${rev('خوب')} ،«${n}» ${rev('سود')}`, n);
+    assert.equal(reorderLine(`The word سود ${n} is`, 0), `The word ${n} ${rev('سود')} is`, n);
+  }
+  assert.equal(reorderLine('سود \u25b2+2.5% است'), `${rev('است')} +2.5%\u25b2 ${rev('سود')}`);
+  assert.equal(reorderLine('تخفیف 50% Beta Store رد شد'), `${rev('رد شد')} 50% Beta Store ${rev('تخفیف')}`);
+  const rest = [
+    ['1- مورد اول', `${rev('مورد اول')} -1`],
+    ['ضرر 0.5%- و $250- بود', `${rev('بود')} -$250 ${rev('و')} -0.5% ${rev('ضرر')}`],
+    ['از 1، 2، 3 و 4.', `.4 ${rev('و')} 3 ،2 ،1 ${rev('از')}`],
+    ['سال 2024 (30 نفر)', `(${rev('نفر')} 30) 2024 ${rev('سال')}`],
+    ['صفحه ۲۵-۳۰ و دقت ۹۵٪ است', `${rev('است')} ٪۹۵ ${rev('و دقت')} ۳۰-۲۵ ${rev('صفحه')}`],
+  ];
+  for (const [logical, visual] of rest) assert.equal(reorderLine(logical, 1), visual);
+  assert.equal(shown('سود 2030-04-15 است', 1), `${rev('است')} 15-04-2030 ${rev('سود')}`);
+});
+
+test('a number that a direction mark set apart from the English word before it is read back with the mark', () => {
+  const drop = (s, pl) => {
+    const cps = [...s].map((c) => c.codePointAt(0));
+    return String.fromCodePoint(...visualOrder(resolveLevels(cps, pl, { glue: false })).map((k) => cps[k]).filter((cp) => cp !== 0x200f));
+  };
+  for (const [text, pl] of [['از Atlas \u200f2.4 تا 2.8 برابر', 1], ['Atlas \u200f2.4 تا 2.8 برابر کمتر', 0], ['از Atlas \u200f۲٫۴ تا و Nova \u200f۵٫۱ تا', 1]]) {
+    const cps = [...drop(text, pl)].map((c) => c.codePointAt(0));
+    const r = fromVisual(cps, pl);
+    const order = visualOrder(r.levels);
+    assert.equal(String.fromCodePoint(...order.map((k) => cps[k])), text.replace(/\u200f/g, ''));
+    assert.equal(r.ok, true);
+    const marks = [...text].map((c, j) => (c === '\u200f' ? j : -1)).filter((j) => j >= 0).map((j, n) => j - n);
+    assert.deepEqual(r.turns.map((k) => order.indexOf(k)), marks);
+  }
+  const plain = [...shown('از Atlas 2.4 تا 2.8 برابر', 1)].map((c) => c.codePointAt(0));
+  assert.deepEqual(fromVisual(plain, 1).turns, []);
+});
+
 test('an English date stays whole when read back, and a long number is not taken for its day', () => {
   const lines = [
     ['شماره سفارش E5TRK2 است، تحویل تا May 12, 2027.', 1],

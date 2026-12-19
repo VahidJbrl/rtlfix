@@ -81,7 +81,7 @@ for (let k = 0; k < BRACKETS.length; k += 4) {
 const canon = (cp) => BRACKET_CANON.get(cp) ?? cp;
 
 const LEADS = new Set([0x5f, 0x2d, 0x2e, 0x23, 0x40, 0x7e, 0x2f, 0x5c, 0x24, 0x25]);
-const TRAILS = new Set([0x5f, 0x2d, 0x2f, 0x5c, 0x2b, 0x23, 0x25]);
+const TRAILS = new Set([0x5f, 0x2d, 0x2f, 0x5c, 0x2b, 0x23, 0x25, 0x24]);
 const isIsolateInit = (t) => t === LRI || t === RLI || t === FSI;
 const isRemoved = (t) => t === BN || (t >= LRE && t <= PDF);
 const isNeutral = (t) => t === B || t === S || t === WS || t === ON || (t >= LRI && t <= PDI);
@@ -282,10 +282,16 @@ function resolveSequence(seq, initial, types, levels, embed, paraLevel, cps, glu
     else t[k] = isIsolateInit(t[k - 1]) || t[k - 1] === PDI ? ON : t[k - 1];
   }
   let strong = sos;
+  const flow = prose && cps && e === R;
+  let ahead = { at: -1, english: false };
   for (let k = 0; k < len; k++) {
     const c = t[k];
     if (c === L || c === R || c === AL) strong = c;
     else if (c === EN && strong === AL) t[k] = AN;
+    else if (c === EN && flow && strong === L && isNativeDigit(cps[seq[k]])) {
+      if (ahead.at <= k) ahead = lookAhead(seq, initial, cps, k);
+      if (!ahead.english && !joined(seq, initial, cps, k)) t[k] = AN;
+    }
   }
   for (let k = 0; k < len; k++) if (t[k] === AL) t[k] = R;
   for (let k = 1; k < len - 1; k++) {
@@ -305,7 +311,6 @@ function resolveSequence(seq, initial, types, levels, embed, paraLevel, cps, glu
   }
   for (let k = 0; k < len; k++) if (t[k] === ES || t[k] === ET || t[k] === CS) t[k] = ON;
   strong = sos;
-  const comma = prose && cps && e === R;
   let reset = false;
   for (let k = 0; k < len; k++) {
     const c = t[k];
@@ -314,11 +319,32 @@ function resolveSequence(seq, initial, types, levels, embed, paraLevel, cps, glu
       reset = false;
     } else if (c === EN && strong === L) {
       t[k] = L;
-    } else if (comma && strong === L && PROSE.has(cps[seq[k]]) && countAhead(seq, initial, t, cps, k + 1)) {
+    } else if (flow && strong === L && PROSE.has(cps[seq[k]]) && countAhead(seq, initial, t, cps, k + 1)) {
       strong = R;
       reset = true;
     } else if (c === EN && reset && k > 0 && t[k - 1] === ON && SIGNS.has(cps[seq[k - 1]]) && (k < 2 || initial[seq[k - 2]] === WS || PROSE.has(cps[seq[k - 2]]))) {
       t[k - 1] = EN;
+    }
+  }
+
+  for (let k = 0; prose && cps && k < len; k++) {
+    if (t[k] !== EN && t[k] !== AN) continue;
+    const j = tokenEnd(seq, initial, cps, k);
+    if (j === len || initial[seq[j]] !== L) {
+      k = j;
+      continue;
+    }
+    let from = k;
+    if (from > 0 && BEFORE_DIGITS.has(cps[seq[from - 1]])) from--;
+    if (from > 0 && SIGNS.has(cps[seq[from - 1]]) && (from < 2 || isNeutral(t[from - 2]))) from--;
+    for (let m = from; m < j; m++) if (m < k || t[m] === EN || t[m] === AN) t[m] = L;
+    k = j;
+  }
+  if (prose && cps) {
+    for (const [a, b] of numbersIn(seq, cps)) {
+      let k = a;
+      while (!isLatinDigit(cps[seq[k]])) k++;
+      if (t[k] === EN || t[k] === AN) t.fill(EN, a, b);
     }
   }
 
@@ -375,11 +401,14 @@ function resolveSequence(seq, initial, types, levels, embed, paraLevel, cps, glu
   }
 
   if (glue && cps) {
+    let lead = sos;
     for (let k = 0; k < len && e === R; k++) {
+      if (t[k] === L || t[k] === R) lead = t[k];
       if (t[k] !== EN && t[k] !== AN) continue;
+      let native = false;
       let j = k;
-      while (j < len && (t[j] === EN || t[j] === AN)) j++;
-      if (j + 1 < len && initial[seq[j]] === WS && t[j + 1] === L) for (let m = k; m <= j; m++) t[m] = L;
+      for (; j < len && (t[j] === EN || t[j] === AN); j++) native ||= isNativeDigit(cps[seq[j]]);
+      if (!(prose && native && lead === R) && j + 1 < len && initial[seq[j]] === WS && t[j + 1] === L) for (let m = k; m <= j; m++) t[m] = L;
       k = j;
     }
     const gap = (k) => k < 0 || k >= len || isNeutral(t[k]);
@@ -420,6 +449,44 @@ function resolveSequence(seq, initial, types, levels, embed, paraLevel, cps, glu
       levels[i] = level + 2;
     }
   }
+}
+
+function numbersIn(seq, cps) {
+  let line = '';
+  let digits = false;
+  for (const i of seq) {
+    const cp = cps[i];
+    digits ||= isLatinDigit(cp);
+    line += cp > 0xffff ? '\ufffd' : String.fromCharCode(cp);
+  }
+  return digits ? Array.from(line.matchAll(NUMBER), (m) => [m.index, m.index + m[0].length]) : [];
+}
+
+function tokenEnd(seq, initial, cps, k) {
+  let m = k + 1;
+  for (; m < seq.length; m++) {
+    const c = initial[seq[m]];
+    if (c === L || (c !== EN && c !== AN && c !== NSM && !TIES.has(cps[seq[m]]))) break;
+  }
+  return m;
+}
+
+function joined(seq, initial, cps, k) {
+  for (let m = k - 1; m >= 0; m--) {
+    const c = initial[seq[m]];
+    if (c === L) return true;
+    if (c === WS || c === S || c === B || GAPS.has(cps[seq[m]]) || PROSE.has(cps[seq[m]])) return false;
+  }
+  return false;
+}
+
+function lookAhead(seq, initial, cps, k) {
+  for (let m = k + 1; m < seq.length; m++) {
+    const c = initial[seq[m]];
+    if (c === L) return { at: m, english: true };
+    if (c === R || c === AL || c === S || c === B || PROSE.has(cps[seq[m]])) return { at: m, english: false };
+  }
+  return { at: seq.length, english: false };
 }
 
 function countAhead(seq, initial, t, cps, m) {
@@ -475,9 +542,20 @@ const GAPS = new Set([0x20, 0xa0, 0x3000, 0x202f, 0x205f, 0x2000, 0x2001, 0x2002
 const STOPS = new Set([0x2c, 0x3b, 0x3a, 0x2e, 0x21, 0x3f, 0x60c, 0x61b, 0x61f]);
 const PROSE = new Set([0x60c, 0x61b, 0x61f]);
 const SIGNS = new Set([0x2b, 0x2d, 0x2212]);
+const TIES = new Set([0x24, 0x3c, 0x3e, 0x2d, 0x5f, 0x2f, 0x5c, 0x2e, 0x3a, 0x2b, 0x7e, 0x40, 0x23, 0x26, 0x3d, 0x25, 0xb0, 0xd7, 0x2a, 0x27, 0x2019, 0x2013, 0x2212, 0x28]);
+const NUMBER = (() => {
+  const sign = '[-+\\u2212\\u2013\\u00b1~\\u2248<>\\u2264\\u2265]';
+  const unit = '[$\\u20ac\\u00a3\\u00a5\\u20b9#]?\\d(?:[\\d.,:/]*\\d)?[%\\u2030\\u00b0\\u2032\\u2033\\u00a2]*';
+  const link = '(?:[-\\u2010-\\u2013\\u2212\\u00d7*^~/+\\u2192]| [\\u00d7\\u2192] )';
+  const phone = '(?:\\+?\\d{0,3} ?\\(\\d{3}\\) ?\\d{3}[- ]\\d{4}|\\+\\d{1,3}(?: \\d{2,4}){2,4}|0\\d{2,3} \\d{3} \\d{2} ?\\d{2}|\\d{4}(?: \\d{4}){2,4})(?!\\d)';
+  const first = `(?:(?<![^\\s(\\[{\\u00ab\\u201c"'\\p{S}])${sign})?`;
+  return new RegExp(`(?<![\\p{L}\\p{N}])(?:${phone}|${first}${unit}(?:${link}${sign}?${unit})*)`, 'gu');
+})();
 const AFTER_DIGITS = new Set([0x25, 0x66a, 0x2030, 0x2031, 0xb0]);
 const BEFORE_DIGITS = new Set([0x24, 0x20ac, 0xa3, 0xa5, 0x20b9, 0x23]);
 const isDigitCp = (cp) => cp >= 0 && (bidiClass(cp) === EN || bidiClass(cp) === AN);
+const isLatinDigit = (cp) => cp >= 0x30 && cp <= 0x39;
+const isNativeDigit = (cp) => (cp >= 0x660 && cp <= 0x669) || (cp >= 0x6f0 && cp <= 0x6f9);
 const FIT_RUNS = 10;
 const LINKS = new Set([0x2d, 0x5f, 0x2f, 0x5c, 0x2e, 0x3a, 0x2b]);
 const words = (list) => new Set(list.split(' '));
@@ -488,7 +566,7 @@ const MONTHS = words('january february march april may june july august septembe
 const COUNT_WORDS = words('\u062d\u062f\u0648\u062f \u062a\u0627 \u0628\u06cc\u0646 \u0637\u06cc \u062d\u062f\u0627\u0642\u0644 \u062d\u062f\u0627\u06a9\u062b\u0631 \u0633\u0627\u0644 \u0633\u0627\u0639\u062a \u0622\u062f\u0631\u0633');
 const LEAD_WORDS = words('n s e w ne nw se sw am pm gb mb kb tb km kg ms kib mib gib tib bits bytes kbps mbps gbps ' +
   'hz khz mhz ghz secs hrs hours days weeks months years est edt cst cdt mst mdt pst pdt utc gmt mm cm ft yd mph fps rpm ' +
-  'mg oz lb lbs ml gal px dpi kw kwh mah');
+  'mg oz lb lbs ml gal px dpi kw kwh mah btu');
 const YEAR_WORDS = words('\u062f\u0631 \u0627\u0632 \u0628\u0647 \u0628\u0627 \u0628\u0631\u0627\u06cc');
 const UNITS = words('\u0631\u0627 \u0631\u0648\u0632 \u0633\u0627\u0644 \u0645\u0627\u0647 \u0647\u0641\u062a\u0647 \u0633\u0627\u0639\u062a \u062f\u0642\u06cc\u0642\u0647 \u0633\u0647\u0645 \u0646\u0641\u0631 \u0628\u0627\u0631 \u062f\u0631\u0635\u062f \u062f\u0644\u0627\u0631 \u062a\u0648\u0645\u0627\u0646 \u0647\u0632\u0627\u0631 \u0645\u06cc\u0644\u06cc\u0648\u0646');
 const HOUR = '\u0633\u0627\u0639\u062a';
@@ -536,7 +614,12 @@ function numberHints(cps) {
     const day = b - k <= 2;
     if ((MONTHS.has(before) && (day || year)) || (year && datedYear(cps, k))) bonus += 4;
     else if (MONTHS.has(after) && day) bonus += 2;
-    if (COUNT_WORDS.has(before) || (year && YEAR_WORDS.has(before))) bonus++;
+    let end = b;
+    while (end < n && (TIES.has(cps[end]) || isDigitCp(cps[end]))) end++;
+    const tied = end > b && end < n && scriptOf(cps[end]) === L;
+    if (!tied && (COUNT_WORDS.has(before) || (year && YEAR_WORDS.has(before)))) bonus++;
+    const lead = k >= 2 && GAPS.has(cps[k - 1]) ? cps[k - 2] : -1;
+    if (isNativeDigit(cps[k]) && after.length > 1 && cps[a + 1] >= 0x61 && cps[a + 1] <= 0x7a && (scriptOf(lead) === R || PROSE.has(lead))) bonus++;
     if ((UNITS.has(after) && !(timed && after === HOUR)) || LEAD_WORDS.has(after)) bonus++;
     if (before.length > 1 && LEAD_WORDS.has(before)) bonus--;
     if (dotted && before && scriptOf(before.codePointAt(0)) === L && !LEAD_WORDS.has(before)) bonus++;
@@ -592,7 +675,9 @@ function numberRuns(t, p) {
       alt = right < 0 ? -1 : def === back ? right : back;
     }
     const glued = (k > 0 && t[k - 1] === L) || (b < n && t[b] === L);
-    runs.push({ a: k, b, def, alt: alt === def || glued ? -1 : alt });
+    const marked = p === 1 && left !== L && right === L && !glued;
+    if (marked && left < 0) alt = R;
+    runs.push({ a: k, b, def, alt: alt === def || glued ? -1 : alt, marked });
     k = b - 1;
   }
   return runs;
@@ -716,24 +801,67 @@ function agreement(text, hint) {
   return { n, full: n >= hint.length || i + n >= end };
 }
 
+function turnsOf(text, at, p) {
+  const t = classesOf(text);
+  const turns = [];
+  let strong = p ? R : L;
+  let apart = false;
+  for (let j = 0; j < text.length; j++) {
+    if (t[j] === L || t[j] === R || t[j] === AL) {
+      strong = t[j];
+      apart = false;
+    } else if (t[j] === EN) {
+      if (strong === L && (p ? apart : at[j] > 0)) {
+        turns.push(j);
+        strong = R;
+      }
+    } else if (at[j] === 1) {
+      apart = true;
+    }
+  }
+  return turns;
+}
+
+function drawnWith(text, turns, p) {
+  const marked = [];
+  const from = [];
+  let next = 0;
+  text.forEach((cp, j) => {
+    if (turns[next] === j) {
+      marked.push(0x200f);
+      from.push(-1);
+      next++;
+    }
+    marked.push(cp);
+    from.push(j);
+  });
+  return visualOrder(resolveLevels(marked, p, { glue: false })).map((k) => from[k]).filter((j) => j >= 0);
+}
+
 function tryVisual(cps, t0, p, runs, flip, swappedFirst, hint) {
   const levels = visualTypes(t0, cps, p, runs, flip, swappedFirst);
   const order = visualOrder(levels);
   const text = order.map((k) => cps[k]);
   let ok = Math.max(0, firstStrong(classesOf(text), 0, text.length)) === p && firstStrong(t0, 0, t0.length) >= 0;
   let kept = false;
+  let turns = [];
   if (ok) {
-    const back = visualOrder(resolveLevels(text, p, { glue: false }));
-    for (let j = 0; j < back.length && ok; j++) ok = order[back[j]] === j;
-    if (ok) kept = visualOrder(resolveLevels(text, p, { prose: false })).every((k, j) => order[k] === j);
+    const same = (back) => back.every((k, j) => order[k] === j);
+    ok = same(visualOrder(resolveLevels(text, p, { glue: false })));
+    if (ok) kept = same(visualOrder(resolveLevels(text, p, { prose: false })));
+    else {
+      turns = turnsOf(text, order.map((k) => levels[k]), p);
+      ok = turns.length > 0 && same(drawnWith(text, turns, p));
+      turns = ok ? turns.map((j) => order[j]) : [];
+    }
   }
   let flips = swappedFirst === (p === 1) ? 0 : 1;
   for (const f of flip) flips += f;
   const { n: agree, full } = hint ? agreement(text, hint) : { n: 0, full: false };
-  return { levels, ok, full, pen: oddness(text, !hint), agree, kept, flips, flip, swappedFirst, text };
+  return { levels, ok, turns, full, pen: oddness(text, !hint), agree, kept, flips, flip, swappedFirst, text };
 }
 
-const better = (a, b) => (a.ok !== b.ok ? a.ok : a.full !== b.full ? a.full : a.pen !== b.pen ? a.pen < b.pen : a.agree !== b.agree ? a.agree > b.agree : a.kept !== b.kept ? a.kept : a.flips < b.flips);
+const better = (a, b) => (a.ok !== b.ok ? a.ok : a.full !== b.full ? a.full : a.turns.length !== b.turns.length ? a.turns.length < b.turns.length : a.pen !== b.pen ? a.pen < b.pen : a.agree !== b.agree ? a.agree > b.agree : a.kept !== b.kept ? a.kept : a.flips < b.flips);
 
 function plausible(cps, t0, known) {
   let best = [];
@@ -752,7 +880,7 @@ function plausible(cps, t0, known) {
   const word = best.map((k) => cps[k]);
   if (t0[best[0]] === R || t0[best[0]] === AL) word.reverse();
   const found = known(word);
-  return found === null ? 4 : found ? 8 : 0;
+  return found === null ? 6 : found ? 8 : 0;
 }
 
 export function fromVisual(cps, p, hint = null, known = null, fit = null) {
@@ -767,7 +895,7 @@ export function fromVisual(cps, p, hint = null, known = null, fit = null) {
   const both = cps.some((cp) => BRACKET_TYPE.has(cp)) ? [p === 1, p !== 1] : [p === 1];
   let top = null;
   for (const swappedFirst of both) {
-    let cur = tryVisual(cps, t0, p, runs, runs.map(() => 0), swappedFirst, hint);
+    let cur = tryVisual(cps, t0, p, runs, runs.map((run) => (run.marked ? 1 : 0)), swappedFirst, hint);
     for (let round = 0; round <= 2 * open.length; round++) {
       let best = cur;
       for (const i of open) {
@@ -824,7 +952,8 @@ export function fromVisual(cps, p, hint = null, known = null, fit = null) {
       searched = true;
     }
   }
-  return { levels: pick.levels, ok: pick.ok, pen: pick.pen, full: pick.full, known: score, searched };
+  const stray = STOPS.has(pick.text.find((cp) => !GAPS.has(cp)));
+  return { levels: pick.levels, ok: pick.ok, turns: pick.turns, stray, pen: pick.pen, full: pick.full, known: score, searched };
 }
 
 const CODE = new Set([0x3d, 0x3b, 0x7b, 0x7d, 0x3c, 0x3e]);

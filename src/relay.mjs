@@ -1891,7 +1891,7 @@ export class Relay {
     const lean = ok[0] && ok[1] ? c.map((x) => leftAligned(cells, x.levels)) : [0, 0];
     const level = known >= 0 && fits(c[known].levels) ? known : ok[0] !== ok[1] ? (ok[1] ? 1 : 0) : plain[0] !== plain[1] ? (plain[1] ? 1 : 0) : c[0].pen !== c[1].pen ? (c[0].pen < c[1].pen ? 0 : 1) : lean[1] > lean[0] ? 1 : 0;
     const [nch, nat, org] = toLogical(ch, row.at, r0, cells, c[level].levels, cols);
-    return { ch: nch, at: nat, org };
+    return { ch: nch, at: nat, org, turned: turnedAt(cells, c[level]) };
   }
 
   _drawRtl(row, y, above) {
@@ -2206,13 +2206,15 @@ function undo(cps, p, hint = null, fit = null, grid = '') {
 function undoLine(cps, guess, hint = null) {
   const c = [undo(cps, 0, hint), undo(cps, 1, hint)];
   const ok = c.map((x) => x.ok);
+  const plain = c[0].turns.length ? 1 : 0;
   let level;
   if (c[0].known !== c[1].known) level = c[0].known > c[1].known ? 0 : 1;
   else if (ok[0] !== ok[1]) level = ok[1] ? 1 : 0;
   else if (ok[0] && c[0].full !== c[1].full) level = c[0].full ? 0 : 1;
+  else if (ok[0] && !c[plain].turns.length && c[1 - plain].turns.length) level = c[plain].stray ? 1 - plain : plain;
   else if (ok[0] && c[0].pen !== c[1].pen) level = c[0].pen < c[1].pen ? 0 : 1;
   else level = guess(c);
-  return { level, levels: c[level].levels, sure: ok[level] || c[level].known > 0, full: c[level].full || c[level].known > 0, known: c[level].known };
+  return { level, levels: c[level].levels, turns: c[level].turns, sure: ok[level] || c[level].known > 0, full: c[level].full || c[level].known > 0, known: c[level].known };
 }
 
 const NESTED = /^(?:[a-z]|ii|iii|iv|vi|vii|viii|ix|xi|xii)$/;
@@ -2439,11 +2441,23 @@ function toLogical(ch, at, b0, cells, levels, cols) {
   return [nch, nat, org];
 }
 
+function turnedAt(cells, { levels, turns }) {
+  const at = new Set();
+  if (!turns.length) return at;
+  let x = cells[0].x;
+  for (const k of visualOrder(levels)) {
+    if (turns.includes(k)) at.add(x);
+    x += cells[k].w;
+  }
+  return at;
+}
+
 function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, cols, visual = false, markCells = false, src = null, epoch = -2, inner = false, ctx = 0, tight = false, keep = -1, para = null) {
   const { cmap, vmap, lmap, lch } = maps;
   let ch = src ? src.ch : row.ch;
   let at = src ? src.at : row.at;
   let org = src ? src.org : null;
+  let turned = (src && src.turned) || null;
   let fixed = false;
   let level = -1;
   const base = (x) => (ch[x] === '' ? 0x20 : ch[x].codePointAt(0));
@@ -2555,12 +2569,13 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
       }
       level = pick.level;
       fixed = !pick.sure;
-      let levels = pick.levels;
+      let read = pick;
       if (level === 0 && extra) {
         cells = cellsOf(ch, at, vb, v1, cols);
-        levels = undo(cpsOf(cells), 0, hintAt(vb)).levels;
+        read = undo(cpsOf(cells), 0, hintAt(vb));
       }
-      [ch, at, org] = toLogical(ch, at, cells[0].x, cells, levels, cols);
+      turned = turnedAt(cells, read);
+      [ch, at, org] = toLogical(ch, at, cells[0].x, cells, read.levels, cols);
       [m0, j, b0] = leadOf(ch, at, a, b, false, lit);
       b1 = b;
       while (b1 > b0 && blankCell(ch[b1 - 1], at[b1 - 1])) b1--;
@@ -2607,8 +2622,10 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
   const at0 = [];
   const bidiCps = [];
   const bidiAt = [];
+  const marked = pl === 1 && b0 > m0 ? j : -1;
   for (const u of units) {
     at0.push(cps.length);
+    if (u.x === marked || (turned && turned.has(u.x))) bidiCps.push(0x200f);
     bidiAt.push(bidiCps.length);
     let first = true;
     for (const c of u.text) {
