@@ -813,7 +813,7 @@ test('Claude Code on Windows: a number with a unit written onto it stays whole a
 });
 
 const claudeShown = (s) => {
-  const cps = [...s].map((c) => c.codePointAt(0));
+  const cps = [...s.replace(/\u200c/g, '')].map((c) => c.codePointAt(0));
   return String.fromCodePoint(...visualOrder(resolveLevels(cps, paragraphLevel(cps), { glue: false })).map((k) => cps[k]));
 };
 
@@ -829,9 +829,9 @@ test('Claude Code on Windows: a question that starts with English and its choice
       `  2. ${v('نسخه رایگان روی همین PC')}`,
       `     ${v('ثبت نام با خودت، نصب با من.')}`,
       `  3. ${v('Python بنویسد (پیشنهادی)')}`,
-      `     ${v('کد را خودش میسازد.')}`,
+      `     ${v('کد را خودش می\u200cسازد.')}`,
       `  4. ${v('Python یا نسخه قدیمی')}`,
-      `     ${v('هر دو کار میکنند.')}`,
+      `     ${v('هر دو کار می\u200cکنند.')}`,
     ];
     return frame(rows.map((l, i) => `${cup(i + 1, 1)}${ESC}[2K${l}`).join('') + cup(3, 1));
   };
@@ -859,8 +859,8 @@ test('Claude Code on Windows: a wrapped question keeps its column, and a lone ta
 test('Claude Code on Windows: the answers to a question are listed as on Linux, each with its dot', () => {
   const answers = (visual) => {
     const v = (s) => (visual ? claudeShown(s) : s);
-    const rows = ['● User answered Claude\'s questions:', `  ⎿  ${v('· کدام نسخه را نصب کنیم؟ → نسخه رایگان روی همین PC')}`, `     ${v('· Data Club نسخه تازه Python را میخواهد؟ → بله')}`];
-    return rows.map((l, i) => `${cup(i + 1, 1)}${l}`).join('');
+    const rows = ['● User answered Claude\'s questions:', `  ⎿  ${v('· کدام نسخه را نصب کنیم؟ → نسخه رایگان روی همین PC')}`, `     ${v('· Data Club نسخه تازه Python را می\u200cخواهد؟ → بله')}`];
+    return rows.map((l, i) => `${cup(i + 1, 1)}${l}`).join('') + cup(4, 1);
   };
   const linux = screen(relayed([answers(false)], 80, 4), 80, 4);
   const windows = screen(relayed([answers(true)], 80, 4, { visual: true }), 80, 4);
@@ -1029,7 +1029,7 @@ test('where the console counts each mark as a column, a row that would pass the 
 });
 
 const claudeRow = (s) => {
-  const cps = [...s].map((c) => c.codePointAt(0));
+  const cps = [...s.replace(/\u200c/g, '')].map((c) => c.codePointAt(0));
   return visualOrder(resolveLevels(cps, paragraphLevel(cps), { glue: false })).map((k) => String.fromCodePoint(cps[k])).join('');
 };
 
@@ -1039,6 +1039,7 @@ const truthOf = (texts, saved = () => true) => {
   return {
     version: 1,
     refresh: () => false,
+    halves: () => null,
     knows: (t) => {
       if (!saved()) return null;
       const s = signature(t);
@@ -1086,6 +1087,135 @@ test('Claude Code on Windows: an item of a nested list keeps the letter Claude g
   const known = screen(relayed([`${cup(1, 1)}     a. ${claudeRow(text)}`], 60, 3, { visual: true, truth: truthOf([`1. ${text}`]) }), 60, 3).row(1);
   assert.equal(known, linux);
   assert.ok(linux.trimEnd().endsWith('.a'), linux);
+});
+
+const HALF = '\u200c';
+const shown = (words) => joined(words).replaceAll(HALF, '');
+const stripped = (s) => s.replaceAll(HALF, '');
+
+test('the arrows at the ends of a scrollbar stay in its column beside Persian text', () => {
+  const edge = '─'.repeat(31);
+  const draw = (bar, visual) => [`${cup(1, 1)}╭${edge}╮`, ...['خط اول', 'خط دوم', 'خط سوم', 'خط چهارم']
+    .map((l, y) => `${cup(y + 2, 1)}│ ${visual ? [...l].reverse().join('') : l}${cup(y + 2, 30)}${bar[y]}${cup(y + 2, 33)}│`), `${cup(6, 1)}╰${edge}╯`];
+  for (const visual of [false, true]) {
+    for (const bar of ['↑┃│↓', '↑││↓', '▲██▼']) {
+      const t = screen(relayed(draw([...bar], visual), 34, 7, { visual }), 34, 7);
+      for (let y = 1; y <= 4; y++) {
+        assert.equal(t.row(y + 1)[29], bar[y - 1], t.row(y + 1));
+        assert.equal(t.row(y + 1).indexOf(joined('خط')), 26, t.row(y + 1));
+      }
+    }
+  }
+  const alone = screen(relayed([`${cup(1, 1)}  متن آزمایشی${cup(1, 30)}↓`], 30, 2), 30, 2).row(1);
+  assert.equal(alone[29], '↓');
+  assert.ok(alone.includes(joined('متن آزمایشی')));
+  const arrow = screen(relayed([`${cup(1, 1)}  از اینجا ↓ ببین`], 30, 2), 30, 2).row(1);
+  assert.ok(arrow.includes(`${joined('ببین')} ↓ ${joined('از اینجا')}`), arrow);
+});
+
+const sideChat = ({ cols = 60, question = 'الان چطوره؟', answer, tabs = '', bar = '', typed = '', docked = 0, plain = stripped }) => {
+  const left = docked;
+  const right = docked ? cols : cols - 1;
+  const rows = [...(tabs ? [tabs] : []), `❯ \x01${question}`, '', ...answer.map((l) => plain(l)), '↓ 9 more', '─'.repeat(right - left - 4), `❯ ${typed || 'Ask a side question ⏎'}`, '  esc to go back'];
+  const at = (y, x) => cup(y, x + 1);
+  const wall = docked ? '' : '│';
+  const out = [docked ? `${at(1, left)}│${at(1, right - 2)}✕` : `${at(1, left)}╭${'─'.repeat(right - left - 3)}✕─╮`];
+  rows.forEach((l, i) => {
+    const y = i + 2;
+    const body = l.includes('\x01') ? `${ESC}[48;2;50;50;50m${l.replace('\x01', '').padEnd(right - left - (docked ? 4 : 5))}${ESC}[0m` : l;
+    out.push(`${at(y, left)}│ ${body}`);
+    if (wall) out.push(`${at(y, right)}${wall}`);
+    const k = i < rows.length - 4 ? bar[i] : '';
+    if (k) out.push(`${at(y, right - (docked ? 2 : 3))}${k}`);
+  });
+  if (!docked) out.push(`${at(rows.length + 2, left)}╰${'─'.repeat(right - left - 1)}╯`);
+  return { bytes: frame(out.join('') + at(rows.length, left + 4)), height: rows.length + 3 };
+};
+
+test('the side chat, whose half-spaces Claude drops, is drawn with them and like a screen of its own', () => {
+  const answer = [`● این پنجره${HALF}ی کناری باز می${HALF}شود.`, '', `  - کتاب${HALF}ها و Atlas به${HALF}روز`, `    می${HALF}شوند.`];
+  const { bytes, height } = sideChat({ answer, question: 'چطوری میشه پنجرهی تازه باز کرد' });
+  const t = screen(relayed([bytes], 60, height), 60, height);
+  const line = (y) => t.row(y).slice(1, 59).trimEnd();
+  assert.equal(line(4).trim(), `.${shown(`این پنجره${HALF}ی کناری باز می${HALF}شود`)} ●`);
+  assert.equal(line(6).trim(), `${shown(`به${HALF}روز`)} Atlas ${shown(`کتاب${HALF}ها و`)} -`);
+  assert.equal(line(7).trim(), `.${shown(`می${HALF}شوند`)}`);
+  assert.equal(line(6).length, line(4).length - 2);
+  assert.equal(line(7).length, line(4).length - 4);
+  assert.ok(line(2).includes(joined('چطوری میشه پنجرهی تازه باز کرد')), line(2));
+  const two = sideChat({ answer, tabs: ` چی میشه  ${ESC}[7m پنجرهی تازه ${ESC}[0m` });
+  const tabs = screen(relayed([two.bytes], 60, two.height), 60, two.height);
+  assert.ok(tabs.row(2).includes(joined('چی میشه')) && tabs.row(2).includes(joined('پنجرهی تازه')), tabs.row(2));
+  assert.equal(tabs.row(5), t.row(4));
+  const kept = sideChat({ answer, plain: (l) => l });
+  const same = screen(relayed([kept.bytes], 60, kept.height), 60, kept.height);
+  assert.ok(same.row(4).includes(shown(`پنجره${HALF}ی`)));
+  const other = sideChat({ answer: [`● پنجره${HALF}ی تازه`, 'میشه'], plain: (l) => l });
+  assert.ok(screen(relayed([other.bytes], 60, other.height), 60, other.height).row(5).includes(joined('میشه')));
+});
+
+test('the side chat does not move when its scrollbar comes and goes, and its arrows stay with the bar', () => {
+  const answer = [`● این پنجره${HALF}ی کناری`, '  - مورد اول', '  - مورد دوم'];
+  for (const docked of [0, 20]) {
+    const still = sideChat({ answer, docked });
+    const over = sideChat({ answer, docked, bar: '↑┃││↓' });
+    const r = new Relay({ cols: 60, rows: still.height });
+    const t = new Terminal(60, still.height);
+    const step = (bytes) => { t.push(Buffer.concat([r.push(Buffer.from(bytes, 'utf8')), r.tick()])); return t.scr.map(text); };
+    const before = step(still.bytes);
+    const x = docked ? 58 : 56;
+    const hover = step(over.bytes);
+    [...'↑┃││↓'].forEach((c, i) => {
+      assert.equal(hover[i + 1][x], c);
+      assert.equal(hover[i + 1].slice(0, x).trimEnd(), before[i + 1].slice(0, x).trimEnd());
+    });
+    const after = step([2, 3, 4, 5, 6].map((y) => `${cup(y, x + 1)} `).join(''));
+    assert.deepEqual(after, before);
+  }
+});
+
+test('beside a docked window the chat keeps its indents, and only the window gets half-spaces back', () => {
+  const { bytes, height } = sideChat({ cols: 80, docked: 40, answer: [`● پنجره${HALF}ی تازه`] });
+  const full = 'یک خط بلند که همه پهنای گفتگو را پر می کند';
+  const chat = `${cup(1, 1)}● فهرست میشه${cup(2, 1)}  - مورد اول${cup(3, 1)}    ادامه مورد${cup(6, 1)}${full.slice(0, 40)}`;
+  const t = screen(relayed([chat, bytes], 80, height), 80, height);
+  const edge = (y) => t.row(y).slice(0, 40).trimEnd().length;
+  assert.ok(t.row(1).startsWith(`${' '.repeat(edge(1) - joined('● فهرست میشه').length)}${joined('فهرست میشه')} ●`), t.row(1));
+  assert.equal(edge(2), edge(1) - 2);
+  assert.equal(edge(3), edge(1) - 4);
+  assert.ok(t.row(4).includes(shown(`پنجره${HALF}ی`)), t.row(4));
+  assert.equal(t.row(6).slice(0, 41), `${joined(full.slice(0, 40))}│`);
+  assert.equal(t.row(1)[39], ' ');
+});
+
+test('Claude Code on Windows: half-spaces come from the text Claude saved, and from known words until then', () => {
+  const line = `ربات${HALF}چک هر شب پنجره${HALF}ی تازه را باز می${HALF}کند و نامهربان نیست`;
+  const row = stripped(line);
+  const at = [...line].reduce((s, c) => (c === HALF ? { n: s.n, out: [...s.out, s.n - 1] } : { n: s.n + 1, out: s.out }), { n: 0, out: [] }).out;
+  const truth = { ...truthOf([line]), halves: (t) => (t.includes(row) ? at.map((i) => i + t.indexOf(row)) : null) };
+  const draw = (truth, bytes = `${cup(1, 1)}  ${claudeRow(line)}${cup(5, 1)}`) => screen(relayed([bytes], 80, 5, { visual: true, truth }), 80, 5);
+  assert.equal(draw(truth).row(1), screen(relayed([`${cup(1, 1)}  ${line}`], 80, 5), 80, 5).row(1));
+  assert.ok(draw(null).row(1).includes(shown(`هر شب پنجره${HALF}ی تازه را باز می${HALF}کند و نامهربان نیست`)));
+  assert.ok(draw(null).row(1).includes(joined('رباتچک')));
+  const atCursor = `${cup(1, 1)}  ${claudeRow(line)}`;
+  assert.equal(draw(truth, atCursor).row(1), draw(truth).row(1));
+  assert.ok(draw(null, atCursor).row(1).includes(joined('پنجرهی')));
+  const r = new Relay({ cols: 80, rows: 5, visual: true });
+  const left = Buffer.concat([r.push(Buffer.from(atCursor, 'utf8')), r.tick(), r.push(Buffer.from(cup(5, 1), 'utf8')), r.tick()]);
+  assert.equal(screen(left, 80, 5).row(1), draw(null).row(1));
+  const typed = 'میشه این پنجرهی کناری را ببینی';
+  const rule = '─'.repeat(80);
+  assert.ok(draw(null, `${cup(1, 1)}${rule}${cup(2, 1)}❯ ${claudeRow(typed)}${cup(3, 1)}${rule}${cup(2, 20)}`).row(2).includes(joined(typed)));
+  assert.ok(draw(null, `${cup(1, 1)}${ESC}[48;2;50;50;50m❯ ${claudeRow(typed)}${ESC}[0m${cup(5, 1)}`).row(1).includes(joined(typed)));
+});
+
+test('text selected on Windows is copied with the half-spaces it is drawn with', () => {
+  const line = `متن نرم${HALF}افزار می${HALF}ماند`;
+  const r = new Relay({ cols: 40, rows: 2, visual: true });
+  r.push(Buffer.from(`${cup(1, 1)}  ${claudeRow(line)}${cup(2, 1)}`, 'utf8'));
+  r.tick();
+  r.select([0, 39], [0, 0]);
+  assert.equal(r.selectedText().trim(), line);
 });
 
 const RLI = '\u2067';

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.4.32 (2026-12-20)
+
+Persian half-spaces are drawn again where Claude Code drops them, and a `/btw` side chat is laid out like a screen of its own.
+
+- In the side chat that `/btw` opens while Claude is working, پنجره&zwnj;ی was drawn as پنجرهی and می&zwnj;شود as میشود. Claude Code removes every half-space (ZWNJ) from such an answer before it shows or saves it, so the original cannot be looked up. rtlfix now puts them back from what it knows of Persian spelling: the prefixes of verbs, plurals, words that end in a silent he, comparatives and superlatives, common compounds, and any word already seen with its half-space in the same window. On several thousand of Claude's Persian answers about 98 of 100 half-spaces came back, and about 90 of 100 in encyclopedia articles, which are full of names. A rare compound or a name may stay joined.
+- On Windows, Claude Code removes the half-spaces from everything it prints, so the same words were drawn joined in the normal chat too. There rtlfix takes them from Claude Code's session file, exactly as they were written, as soon as an answer is saved, and from its own knowledge until then. Text you select with the mouse is copied with its half-spaces as well.
+- What you type stays as you typed it: the prompt, your messages, and the questions and tab names of a side chat.
+- The arrows at the ends of a scrollbar stay in the bar's column. Beside a Persian line they were taken for a part of the text and drawn at its other end.
+- The text of a side chat no longer moves sideways when its scrollbar appears or goes away.
+- Lists in a side chat are indented as in the chat itself, with wrapped lines under the text of their item. On Windows, the dash or number of an item was drawn at the left end of the line there, and is now in front of the text.
+- While a window is docked at the side, the chat beside it keeps its indents.
+- A Claude Code window started before a new version of rtlfix was installed keeps the version it started with. Restart it, for example with `claude --resume`, to use the new one.
+
 ## 1.4.31 (2026-12-19)
 
 Numbers in Persian lines stand where they belong and keep the form they are written in.

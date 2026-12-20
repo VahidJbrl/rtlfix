@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { WordBook } from './zwnj.mjs';
 
 const TAIL = 4 * 1024 * 1024;
 const STEP = 8 * 1024 * 1024;
@@ -30,6 +31,13 @@ export function shape(text) {
     .toLowerCase();
 }
 
+const COUNTED = /[\p{L}\p{N}]/u;
+
+function breaks(text) {
+  const parts = String(text).replace(/\]\([^)\s]*\)/g, ']').replace(/[^\p{L}\p{N}\u200c]+/gu, '').toLowerCase().split(/\u200c+/);
+  return parts.map((part, k) => (part && k < parts.length - 1 ? `${'0'.repeat(part.length - 1)}1` : '0'.repeat(part.length))).join('');
+}
+
 function collect(value, out, depth = 0) {
   if (typeof value === 'string') {
     if (value) out.push(value);
@@ -44,6 +52,7 @@ export function textsOf(entry, cap = Infinity) {
   const out = [];
   if (!entry || typeof entry !== 'object') return out;
   if (typeof entry.summary === 'string') out.push(entry.summary);
+  if (entry.pluginRow && entry.pluginRow.data) collect(entry.pluginRow.data.value, out);
   const content = entry.message && entry.message.content;
   if (typeof content === 'string') {
     out.push(content);
@@ -118,10 +127,10 @@ class Grams {
   }
 }
 
-const trim = (s) => {
-  if (s.length <= KEEP) return s;
+const surplus = (s) => {
+  if (s.length <= KEEP) return 0;
   const cut = s.indexOf('\n', s.length - KEEP);
-  return cut >= 0 ? s.slice(cut) : s.slice(-KEEP);
+  return cut >= 0 ? cut : s.length - KEEP;
 };
 
 const samePath = (a, b, platform) => {
@@ -148,6 +157,8 @@ export class Transcript {
     this.pending = false;
     this.told = -Infinity;
     this.grams = new Grams();
+    this.words = new WordBook();
+    this.split = new Map();
   }
 
   _ids() {
@@ -171,11 +182,11 @@ export class Transcript {
     let size;
     try { size = statSync(file).size; } catch { return; }
     const offset = Math.max(0, size - TAIL);
-    this.files.set(file, { offset, rest: Buffer.alloc(0), skip: offset > 0, sig: '', form: '', ...this._fresh() });
+    this.files.set(file, { offset, rest: Buffer.alloc(0), skip: offset > 0, sig: '', form: '', mask: '', ...this._fresh() });
   }
 
   _fresh() {
-    return { back: 0, hrest: Buffer.alloc(0), hbig: false, hsig: '', hform: '', seen: new Set() };
+    return { back: 0, hrest: Buffer.alloc(0), hbig: false, hsig: '', hform: '', hmask: '', seen: new Set() };
   }
 
   _scan() {
@@ -204,6 +215,7 @@ export class Transcript {
       f.skip = false;
       f.sig = '';
       f.form = '';
+      f.mask = '';
       Object.assign(f, this._fresh());
     }
     if (size === f.offset) return false;
@@ -251,14 +263,24 @@ export class Transcript {
         const s = signature(text);
         if (s.length < SHORTEST) continue;
         f.sig += `\n${s}`;
+        f.mask += `\n${this._mask(entry, text, s)}`;
         f.form += `\n${shape(text)}`;
         this.grams.add(s);
         added = true;
       }
     }
-    f.sig = trim(f.sig);
-    f.form = trim(f.form);
+    const old = surplus(f.sig);
+    f.sig = f.sig.slice(old);
+    f.mask = f.mask.slice(old);
+    f.form = f.form.slice(surplus(f.form));
     return added;
+  }
+
+  _mask(entry, text, s) {
+    if (entry.pluginRow) return '?'.repeat(s.length);
+    if (!text.includes('\u200c')) return '0'.repeat(s.length);
+    if (entry.type === 'assistant') this.words.learn(text);
+    return breaks(text);
   }
 
   _past(file, f) {
@@ -307,6 +329,7 @@ export class Transcript {
         if (s.length < SHORTEST || f.seen.has(h)) continue;
         f.seen.add(h);
         f.hsig += `\n${s}`;
+        f.hmask += `\n${this._mask(entry, text, s)}`;
         f.hform += `\n${shape(text)}`;
         this.grams.add(s);
         added = true;
@@ -337,6 +360,8 @@ export class Transcript {
       this.version++;
       if (this.memo.size > MEMO) this.memo.clear();
       for (const [key, found] of this.memo) if (found !== 2) this.memo.delete(key);
+      if (this.split.size > MEMO) this.split.clear();
+      for (const [key, found] of this.split) if (found === null) this.split.delete(key);
     }
     return added;
   }
@@ -357,5 +382,37 @@ export class Transcript {
       this.memo.set(key, found);
     }
     return found;
+  }
+  _written(s) {
+    let found = this.split.get(s);
+    if (found !== undefined) return found;
+    found = null;
+    if (this.grams.has(s)) for (const f of this.files.values()) {
+      for (const [sig, mask] of [[f.sig, f.mask], [f.hsig, f.hmask]]) {
+        for (let at = sig.lastIndexOf(s), n = 0; at >= 0 && n < 8 && found === null; at = at > 0 ? sig.lastIndexOf(s, at - 1) : -1, n++) {
+          const part = mask.slice(at, at + s.length);
+          if (!part.includes('?')) found = part;
+        }
+      }
+      if (found !== null) break;
+    }
+    this.split.set(s, found);
+    return found;
+  }
+
+  halves(text) {
+    const s = signature(text);
+    const found = s.length < SHORTEST ? null : this._written(s);
+    if (found === null) return null;
+    const out = [];
+    let n = 0;
+    let i = 0;
+    for (const c of text) {
+      i += c.length;
+      if (!COUNTED.test(c)) continue;
+      n += c.toLowerCase().length;
+      if (found[n - 1] === '1') out.push(i - 1);
+    }
+    return n === s.length ? out : null;
   }
 }

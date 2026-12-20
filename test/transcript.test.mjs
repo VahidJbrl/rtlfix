@@ -237,3 +237,32 @@ test('bytes the file does not hold yet are read again later, and stray zero byte
     done();
   }
 });
+
+test('the half-spaces of a saved text are known for any line of it, and unknown for a side chat, which is saved without them', () => {
+  const s = setup();
+  const HALF = '\u200c';
+  try {
+    const file = join(s.dir, 'abc-123.jsonl');
+    writeFileSync(file, line({ type: 'user', message: { content: 'میشه پنجره ی کناری را باز کنی' } })
+      + answer(`این **پنجره${HALF}ی کناری** باز می${HALF}شود و ربات${HALF}چک [تازه${HALF}تر](https://example.com/a) هم هست.`)
+      + line({ type: 'system', pluginRow: { data: { value: [{ question: 'الان چطوره', answer: 'اینجا برنامهها هنوز در صف هستند' }] } } }));
+    const t = new Transcript({ cwd: s.cwd, env: s.env, since: Date.now() });
+    t.refresh();
+    const show = (row) => {
+      const at = t.halves(row);
+      return at && row.split('').map((c, i) => (at.includes(i) ? `${c}|` : c)).join('');
+    };
+    assert.equal(show('این پنجرهی کناری باز میشود'), 'این پنجره|ی کناری باز می|شود');
+    assert.equal(show('رباتچک تازهتر هم هست.'), 'ربات|چک تازه|تر هم هست.');
+    assert.equal(show('میشه پنجره ی کناری'), 'میشه پنجره ی کناری');
+    assert.equal(show('برنامهها هنوز در صف'), null);
+    assert.equal(t.knows('برنامهها هنوز در صف'), 2);
+    assert.equal(show('متنی که جایی نیست'), null);
+    assert.deepEqual(t.words.splits('رباتچک'), [4]);
+    appendFileSync(file, answer(`متنی که جایی نیست و حالا می${HALF}آید`));
+    t.refresh();
+    assert.equal(show('جایی نیست و حالا میآید'), 'جایی نیست و حالا می|آید');
+  } finally {
+    s.done();
+  }
+});

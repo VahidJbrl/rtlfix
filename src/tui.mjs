@@ -253,7 +253,7 @@ function pipeRelay(child, { cursor, hello = false, filter = null, visual = false
     const m = /^\x1b\]52;([^;]*);([A-Za-z0-9+/=]+)$/.exec(seq);
     if (!m || !selecting) return seq;
     const from = Buffer.from(m[2], 'base64').toString('utf8');
-    const to = logicalText(from);
+    const to = relay && !failed ? relay.spaced(logicalText(from)) : logicalText(from);
     if (to === from) return seq;
     if (process.platform === 'win32') fixClipboard(from, to);
     return `${COPY}${m[1]};${Buffer.from(to, 'utf8').toString('base64')}`;
