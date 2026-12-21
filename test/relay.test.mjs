@@ -1327,7 +1327,7 @@ test('a slash command stays in front of the Persian sentence after it, as it is 
       const tinted = v(typed).replace(command, `${ESC}[38;5;153m${command}${ESC}[39m`);
       const back = screen(relayed([frame(`${cup(2, 1)}${ESC}[2K❯ ${tinted}${cup(2, 3 + n)}`)], 40, 3, { visual }), 40, 3);
       assert.equal(back.row(2), t.row(2), typed);
-      const sent = screen(relayed([`${cup(1, 1)}${ESC}[48;2;55;55;55m❯ ${v(typed)}${' '.repeat(38 - n)}${ESC}[0m${cup(3, 1)}`], 40, 3, { visual }), 40, 3);
+      const sent = screen(relayed([`${cup(1, 1)}${ESC}[48;5;236m${ESC}[38;5;248m❯ ${ESC}[38;5;231m${v(typed)}${ESC}[39m${' '.repeat(38 - n)}${ESC}[49m${cup(3, 1)}`], 40, 3, { visual }), 40, 3);
       assert.equal(sent.row(1).trim(), line, typed);
       if (command !== '/btw') continue;
       const aside = screen(relayed([frame(`${cup(1, 1)}${'\u2594'.repeat(40)}${cup(2, 1)}  ${v(typed)}${cup(4, 1)}  Esc to close`)], 40, 5, { visual }), 40, 5);
@@ -1340,7 +1340,7 @@ test('a slash command stays in front of the Persian sentence after it, as it is 
     const v = (s) => (visual ? claudeShown(s) : s);
     assert.equal(screen(relayed(typing(folder, v), 40, 3, { visual }), 40, 3).row(2).trim(), end);
     assert.equal(screen(relayed([frame(`${cup(2, 1)}${ESC}[2K❯ ${v(folder)}${cup(2, 15)}`)], 40, 3, { visual }), 40, 3).row(2).trim(), end);
-    const sent = `${cup(1, 1)}${ESC}[48;2;55;55;55m❯ ${v(folder)}${' '.repeat(26)}${ESC}[0m${cup(3, 1)}`;
+    const sent = `${cup(1, 1)}${ESC}[48;5;236m${ESC}[38;5;248m❯ ${ESC}[38;5;231m${v(folder)}${ESC}[39m${' '.repeat(26)}${ESC}[49m${cup(3, 1)}`;
     assert.equal(screen(relayed([sent], 40, 3, { visual, truth: truthOf([folder]) }), 40, 3).row(1).trim(), end);
   }
   assert.equal(screen(relayed([`${cup(1, 1)}❯ /home/me/notes.md را ببین`], 40, 2), 40, 2).row(1), `❯ /home/me/notes.md ${joined('را ببین')}`);

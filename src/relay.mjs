@@ -1793,7 +1793,7 @@ export class Relay {
     if (!typed && !this.inside) {
       let m = a;
       while (m < b && isSpace(row.ch[m])) m++;
-      typed = echoed(row.ch, m, m);
+      typed = asideAt(row.ch, m);
     }
     const truth = this.truth;
     if (!truth) return typed ? null : (text) => halfSpaces(text, this.words);
@@ -2532,7 +2532,19 @@ function leadOf(ch, at, a, b, loose = false, fill = null) {
 const PROMPT = '\u276f';
 const COMMAND = /^\/[A-Za-z][\w:-]*$/;
 
-const echoed = (ch, m0, b0) => (ch[m0] === PROMPT ? b0 > m0 : b0 === m0 && ch.slice(b0, b0 + 5).join('') === '/btw ');
+const asideAt = (ch, x) => ch.slice(x, x + 5).join('') === '/btw ';
+const echoed = (ch, m0) => (ch[m0] === PROMPT ? isSpace(ch[m0 + 1]) : asideAt(ch, m0));
+
+function commandAt(ch, m0, b) {
+  let x = m0;
+  if (ch[m0] === PROMPT) {
+    x++;
+    if (!isSpace(ch[x])) return [-1, -1];
+    while (x < b && isSpace(ch[x])) x++;
+  } else if (!asideAt(ch, m0)) return [-1, -1];
+  const e = commandEnd(ch, x, b);
+  return e > 0 ? [x, e] : [-1, -1];
+}
 
 function commandEnd(ch, x, b) {
   let e = x;
@@ -2830,7 +2842,7 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
           const p1 = agree(c[1].levels);
           if (p0 !== p1 && Math.max(p0, p1) > 2) return p0 > p1 ? 0 : 1;
         }
-        if (whole && echoed(ch, v0, vb) && opensCommand(cells, c[0].levels, cursorX < 0)) return 0;
+        if (whole && echoed(ch, v0) && opensCommand(cells, c[0].levels, cursorX < 0)) return 0;
         if (first === 0 && last === 1 && wrapped(para, vb, v1)) return 0;
         if (first === 0 && vb > v0 && dotLead(ch, v0, vj)) return 0;
         if (first === 0 && last === 1 && vb > v0 && joinerFirst(cells, c[1].levels)) return 0;
@@ -2933,11 +2945,11 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
   const bidiCps = [];
   const bidiAt = [];
   const marked = pl === 1 && b0 > m0 ? j : -1;
-  const said = pl === 1 && whole && echoed(ch, m0, b0) ? commandEnd(ch, b0, b1) : -1;
+  const [told, said] = pl === 1 && whole ? commandAt(ch, m0, b1) : [-1, -1];
   for (const u of units) {
     at0.push(cps.length);
     if (u.x === marked || (turned && turned.has(u.x))) bidiCps.push(0x200f);
-    if (said > 0 && u.x === b0) bidiCps.push(0x2066);
+    if (u.x === told) bidiCps.push(0x2066);
     else if (said > 0 && u.x === said) bidiCps.push(0x2069);
     bidiAt.push(bidiCps.length);
     let first = true;

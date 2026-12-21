@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.34 (2026-12-20)
+
+A slash command also stays in front at the moment a message is sent.
+
+- With 1.4.33 the command and the sentence after it kept their order while you typed, but for a moment after you pressed Enter, the line with your message showed them in the old order again. Claude Code draws the `❯` in front of a message you sent in a color of its own, and rtlfix now finds the command after it whatever its color.
+- A Claude Code window started before a new version of rtlfix was installed keeps the version it started with. Restart it, for example with `claude --resume`, to use the new one.
+
 ## 1.4.33 (2026-12-20)
 
 A slash command stays in front of the Persian sentence typed after it.
