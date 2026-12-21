@@ -546,6 +546,17 @@ for (const visual of [false, true]) {
   });
 }
 
+test('Claude Code on Windows: the cursor letter inside a selection is lit like the letters around it', () => {
+  const r = new Relay({ cols: 30, rows: 3, visual: true });
+  const out = [r.push(Buffer.from(`${cup(1, 1)}${'─'.repeat(30)}${cup(2, 1)}❯ ${rev('است')} ن${ESC}[7mت${ESC}[27mم ${rev('این')}${cup(3, 1)}${'─'.repeat(30)}${cup(2, 4)}`)), r.tick()];
+  const row = Array.from(r.scr[1].lmap);
+  r.select([1, row.indexOf(6)], [1, row.indexOf(8)]);
+  out.push(r.tick());
+  const t = screen(Buffer.concat(out), 30, 3).term;
+  const lit = t.scr[1].at.map((a, x) => (a.st.v ? x : -1)).filter((x) => x >= 0);
+  assert.deepEqual(lit, [row.indexOf(8), row.indexOf(7), row.indexOf(6)].sort((a, b) => a - b));
+});
+
 const searchFrames = (typed, visual) => {
   const edge = (y, l, r) => `${cup(y, 3)}${l}${'─'.repeat(36)}${r}`;
   return [edge(1, '╭', '╮') + edge(3, '╰', '╯'), ...typed.map(([fa, en]) => {

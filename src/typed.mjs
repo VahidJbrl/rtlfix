@@ -31,11 +31,14 @@ export class Typed {
     this.decoder = new TextDecoder('utf-8');
     this.sig = null;
     this.form = null;
+    this.spare = false;
   }
 
   feed(buf) {
     const s = this.rest + this.decoder.decode(buf, { stream: true });
     this.rest = '';
+    let spare = this.spare;
+    this.spare = false;
     let i = 0;
     while (i < s.length) {
       if (this.pasting) {
@@ -66,8 +69,10 @@ export class Typed {
         i = end;
         continue;
       }
-      if (c === '\x7f' || c === '\b') this._erase(/[\s\S]$/u);
-      else if (c === '\x17') this._erase(/\S*\s*$/u);
+      if (c === '\x7f' || c === '\b') {
+        if (spare) spare = false;
+        else this._erase(/[\s\S]$/u);
+      } else if (c === '\x17') this._erase(/\S*\s*$/u);
       else if (c === '\x15') this._erase(/[^\n]*$/u);
       else if (c === '\r' || c === '\n') this._add('\n');
       else if (c >= ' ') {
@@ -79,6 +84,24 @@ export class Typed {
       }
       i++;
     }
+  }
+
+  cut(text) {
+    this.spare = true;
+    const want = text.replace(/\u200c/g, '');
+    if (!want) return;
+    let flat = '';
+    const at = [];
+    for (let i = 0; i < this.text.length; i++) {
+      if (this.text[i] === '\u200c') continue;
+      flat += this.text[i];
+      at.push(i);
+    }
+    const k = flat.lastIndexOf(want);
+    if (k < 0) return;
+    this.text = this.text.slice(0, at[k]) + this.text.slice(at[k + want.length - 1] + 1);
+    this.sig = null;
+    this.form = null;
   }
 
   _add(t) {

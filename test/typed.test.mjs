@@ -35,3 +35,21 @@ test('only text long enough to tell apart, and typed in that order, counts as kn
   assert.equal(t.knows('مهم'), null);
   assert.equal(new Typed().knows('این بخش مهم است'), 0);
 });
+
+test('a selection deleted with one key leaves the rest of the typed text as it is', () => {
+  const t = fed('این یک متن ساده است');
+  t.cut('متن');
+  t.feed(Buffer.from('\x7f', 'latin1'));
+  assert.equal(t.text, 'این یک  ساده است');
+  t.feed(Buffer.from('\x7f', 'latin1'));
+  assert.equal(t.text, 'این یک  ساده اس');
+  const z = fed('می\u200cخواهم این را بنویسم');
+  z.cut('میخواهم این');
+  z.feed(Buffer.from('\x1b[3~', 'latin1'));
+  z.feed(Buffer.from('\x7f', 'latin1'));
+  assert.equal(z.text, ' را بنویس');
+  const n = fed('چیزی دیگر');
+  n.cut('ناپیدا');
+  n.feed(Buffer.from('\x7f', 'latin1'));
+  assert.equal(n.text, 'چیزی دیگر');
+});

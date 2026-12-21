@@ -435,9 +435,9 @@ export class Relay {
     return Buffer.from(f, 'utf8');
   }
 
-  select(from, to) {
+  select(from, to, logical = false) {
     const old = this.sel;
-    this.sel = from && to ? { from, to } : null;
+    this.sel = from && to ? { from, to, logical } : null;
     for (const s of [old, this.sel]) {
       if (!s) continue;
       for (let y = Math.max(0, Math.min(s.from[0], s.to[0])); y <= Math.min(this.rows - 1, Math.max(s.from[0], s.to[0])); y++) this.scr[y].dirty = true;
@@ -451,18 +451,61 @@ export class Relay {
   }
 
   _span() {
-    let a = this._logical(this.sel.from);
-    let b = this._logical(this.sel.to);
+    let a = this.sel.logical ? this.sel.from : this._logical(this.sel.from);
+    let b = this.sel.logical ? this.sel.to : this._logical(this.sel.to);
     if (a[0] > b[0] || (a[0] === b[0] && a[1] > b[1])) [a, b] = [b, a];
     return [a, b];
+  }
+
+  pick([y, x], clicks) {
+    if (!this.visual || clicks < 2 || !this._typingRows().has(y)) return null;
+    const row = this.scr[y];
+    if (!row || !row.shown || !row.lmap || !row.lch || x < 0 || x >= this.cols) return null;
+    if (clicks > 2) return [[y, -1], [y, this.cols]];
+    const ch = row.lch;
+    const kind = (k) => {
+      while (k > 0 && ch[k] === '') k--;
+      return wordKind(ch[k]);
+    };
+    const l = Math.min(this.cols - 1, Math.max(0, row.lmap[x]));
+    const want = kind(l);
+    let a = l;
+    let b = l;
+    while (a > 0 && kind(a - 1) === want) a--;
+    while (b < this.cols - 1 && kind(b + 1) === want) b++;
+    return [[y, a], [y, b]];
+  }
+
+  handoff() {
+    if (!this.visual || !this.sel) return '';
+    const typing = this._typingRows();
+    const [[y1, l1], [y2, l2]] = this._span();
+    if (!typing.has(y1) || !typing.has(y2)) return '';
+    const c1 = this._column(this.scr[y1], l1);
+    const c2 = this._column(this.scr[y2], l2);
+    const sgr = (b, c, y, end) => `\x1b[<${b};${c + 1};${y + 1}${end}`;
+    let s = sgr(0, c1, y1, 'M');
+    if (y1 === y2 && c1 === c2) s += sgr(32, c1 + 1 < this.cols ? c1 + 1 : c1 - 1, y1, 'M');
+    this.keys.cut(this.selectedText());
+    return s + sgr(32, c2, y2, 'M') + sgr(0, c2, y2, 'm');
+  }
+
+  _column(row, l) {
+    if (l >= this.cols) return this.cols - 1;
+    if (l >= 0) return l;
+    let start = this.cols - 1;
+    if (row && row.shown && row.lmap) for (const v of row.lmap) if (v >= 0 && v < start) start = v;
+    return start;
   }
 
   _mark(y, at, lmap) {
     const [[y1, l1], [y2, l2]] = this._span();
     if (y < y1 || y > y2) return;
+    const was = at.slice();
+    const lit = (x) => x >= 0 && x < this.cols && Boolean(was[x].st.v);
     for (let x = 0; x < this.cols; x++) {
       const l = lmap ? lmap[x] : x;
-      if ((y > y1 || l >= l1) && (y < y2 || l <= l2)) at[x] = makeAttr({ ...at[x].st, v: !at[x].st.v }, at[x].link);
+      if ((y > y1 || l >= l1) && (y < y2 || l <= l2)) at[x] = makeAttr({ ...was[x].st, v: !lit(x) || (!lit(x - 1) && !lit(x + 1)) }, was[x].link);
     }
   }
 
@@ -504,14 +547,7 @@ export class Relay {
       if (!r || !r.shown || !r.vmap || x < 0 || x >= this.cols) return x;
       if (this.visual && r.lmap) {
         typing ??= this._typingRows();
-        if (typing.has(y)) {
-          const l = r.lmap[x];
-          if (l >= this.cols) return this.cols - 1;
-          if (l >= 0) return l;
-          let start = this.cols - 1;
-          for (const v of r.lmap) if (v >= 0 && v < start) start = v;
-          return start;
-        }
+        if (typing.has(y)) return this._column(r, r.lmap[x]);
       }
       return r.vmap[x];
     };
@@ -2423,6 +2459,8 @@ const isRail = (ch) => isArrow(ch) || (isEdge(ch) && !isColumnRule(ch));
 const isSpace = (ch) =>
   ch === ' ' || ch === '\u00a0' || ch === '\u3000' || ch === '\u202f' ||
   ch === '\u205f' || (ch >= '\u2000' && ch <= '\u200a');
+const WORDISH = /[\p{L}\p{N}_/.\-+~\\]/u;
+const wordKind = (c) => (!c || isSpace(c[0]) ? 0 : WORDISH.test(String.fromCodePoint(c.codePointAt(0))) ? 1 : 2);
 const blankCell = (ch, at) => isSpace(ch) && !at.visible;
 const drawnCursor = (ch, at) =>
   isSpace(ch[0]) && [...ch].slice(1).every((c) => isFormatChar(c.codePointAt(0))) && Boolean(at.st.bg || at.st.v || at.st.u);

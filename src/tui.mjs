@@ -3,7 +3,8 @@ import { readSync, writeSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { constants } from 'node:os';
 import { isatty } from 'node:tty';
-import { Relay, logicalText } from './relay.mjs';
+import { Relay } from './relay.mjs';
+import { inputPath, COPY } from './pointer.mjs';
 import { takesLtrMarks } from './text.mjs';
 import { wheelFor } from './wheel.mjs';
 
@@ -134,9 +135,6 @@ function runDirect(cmd, env = process.env, windows = null) {
 }
 
 const NOTE = '\x1b]rtlfix;';
-const COPY = '\x1b]52;';
-const MOUSE = /\x1b\[<\d+;\d+;\d+[Mm]/g;
-const POINTER = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
 const CLIPBOARD = [
   '$d = (New-Object IO.StreamReader([Console]::OpenStandardInput(), [Text.Encoding]::UTF8)).ReadToEnd() | ConvertFrom-Json',
   '$n = { param($t) if ($null -eq $t) { "" } else { ($t -replace "`r`n", "`n").TrimEnd("`n") } }',
@@ -182,82 +180,20 @@ function pipeRelay(child, { cursor, hello = false, filter = null, visual = false
     if (changed) render(() => relay.tick(), Buffer.alloc(0));
   }, 250) : null;
   if (watch) watch.unref();
-  let selecting = false;
   let held = Buffer.alloc(0);
-  let press = null;
-  let dragging = false;
-  let marked = false;
-  const mark = (from, to) => {
-    if (!relay || failed) return;
-    render(() => { relay.select(from, to); return relay.tick(); }, Buffer.alloc(0));
-    marked = Boolean(from);
-  };
   const copyOut = (text) => {
-    if (!text) return;
     write(Buffer.from(`${COPY}c;${Buffer.from(text, 'utf8').toString('base64')}\x07`, 'latin1'));
     if (process.platform === 'win32') fixClipboard(null, text);
   };
-  const pointer = (buf) => {
-    const s = buf.toString('latin1');
-    if (!s.includes('\x1b[<') && !marked) return buf;
-    let out = '';
-    let last = 0;
-    let clear = false;
-    for (const m of s.matchAll(POINTER)) {
-      if (s.slice(last, m.index)) clear = true;
-      out += s.slice(last, m.index);
-      last = m.index + m[0].length;
-      const b = Number(m[1]);
-      const at = [Number(m[3]) - 1, Number(m[2]) - 1];
-      const left = (b & 3) === 0 && !(b & 64);
-      if (left && m[4] === 'M' && !(b & 32)) {
-        if (marked) mark(null);
-        press = { seq: m[0], at };
-        dragging = false;
-      } else if (left && m[4] === 'M' && press) {
-        dragging = true;
-        mark(press.at, at);
-      } else if (left && m[4] === 'm' && press) {
-        if (dragging) {
-          mark(press.at, at);
-          copyOut(relay.selectedText());
-        } else {
-          out += press.seq + m[0];
-        }
-        press = null;
-        dragging = false;
-      } else {
-        if (!(b & 32) || (b & 64)) clear = true;
-        out += m[0];
-      }
-    }
-    if (s.slice(last).replace(/\x1b\[[IO]/g, '')) clear = true;
-    out += s.slice(last);
-    if (clear && marked && !dragging) mark(null);
-    return Buffer.from(out, 'latin1');
-  };
-  const input = (buf) => {
-    if (visual) {
-      buf = pointer(buf);
-      const s = buf.toString('latin1');
-      if (/\x1b\[<\d+;\d+;\d+m/.test(s)) selecting = true;
-      else if (s.replace(MOUSE, '').replace(/\x03/g, '')) selecting = false;
-    }
-    if (failed || !relay) return buf;
-    let out = buf;
-    try { out = relay.input(buf); } catch { }
-    if (!wheel) return out;
-    try { return wheel.input(out, () => !relay.panelShown()); } catch { return out; }
-  };
-  const copied = (seq) => {
-    const m = /^\x1b\]52;([^;]*);([A-Za-z0-9+/=]+)$/.exec(seq);
-    if (!m || !selecting) return seq;
-    const from = Buffer.from(m[2], 'base64').toString('utf8');
-    const to = relay && !failed ? relay.spaced(logicalText(from)) : logicalText(from);
-    if (to === from) return seq;
-    if (process.platform === 'win32') fixClipboard(from, to);
-    return `${COPY}${m[1]};${Buffer.from(to, 'utf8').toString('base64')}`;
-  };
+  const keyboard = inputPath({
+    relay: () => (relay && !failed ? relay : null),
+    visual,
+    wheel,
+    send: (buf) => { if (buf.length) child.stdin.write(buf); },
+    show: (fn) => render(fn, Buffer.alloc(0)),
+    copy: copyOut,
+    fix: process.platform === 'win32' ? fixClipboard : null,
+  });
   const fixCopies = (buf) => {
     if (!visual) return buf;
     if (held.length) { buf = Buffer.concat([held, buf]); held = Buffer.alloc(0); }
@@ -272,7 +208,7 @@ function pipeRelay(child, { cursor, hello = false, filter = null, visual = false
         held = buf.subarray(at);
         return Buffer.from(out + s.slice(from, at), 'latin1');
       }
-      out += s.slice(from, at) + copied(s.slice(at, end));
+      out += s.slice(from, at) + keyboard.copied(s.slice(at, end));
       from = end;
     }
     const k = s.lastIndexOf('\x1b');
@@ -316,7 +252,7 @@ function pipeRelay(child, { cursor, hello = false, filter = null, visual = false
       const part = fixCopies(chunk.subarray(from, at));
       if (part.length) render(() => relay.push(part), part);
       if (kind === 'size' && Number(a) > 0 && Number(b) > 0) render(() => { relay.resize(Number(a), Number(b)); return Buffer.alloc(0); }, Buffer.alloc(0));
-      if (kind === 'in' && a) child.stdin.write(input(Buffer.from(a, 'hex')));
+      if (kind === 'in' && a) keyboard.feed(Buffer.from(a, 'hex'));
       if (kind === 'tty' && a && onTty) onTty(a, Number(b));
       if (kind === 'stop' && onStop) {
         render(() => relay.tick(), Buffer.alloc(0));
@@ -337,9 +273,10 @@ function pipeRelay(child, { cursor, hello = false, filter = null, visual = false
     if (relay && !failed) relay.resize(process.stdout.columns, process.stdout.rows);
   });
   return {
-    input,
+    input: keyboard.feed,
     finish: () => {
       clearTimeout(timer);
+      keyboard.stop();
       clearInterval(watch);
       const rest = Buffer.concat([held, tail]);
       if (rest.length) render(() => relay.push(rest), rest);
@@ -481,7 +418,7 @@ export function tuiMain(argv) {
   });
   process.stdout.on('error', () => child.kill('SIGTERM'));
   keys.on('error', () => { });
-  process.stdin.on('data', (data) => keys.write(io.input(data)));
+  process.stdin.on('data', (data) => io.input(data));
   process.stdout.on('resize', () => {
     if (!tty) return;
     try { execFileSync('stty', [mac ? '-f' : '-F', tty, 'rows', String(process.stdout.rows), 'cols', String(process.stdout.columns)], { stdio: 'ignore' }); } catch { }

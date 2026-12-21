@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.36 (2026-12-20)
+
+On Windows, text you select in the prompt with the mouse is deleted by Backspace or Delete, as on Linux and macOS.
+
+- On Windows, rtlfix draws and copies a mouse selection itself, so that Persian is selected and copied in reading order. Claude Code did not know about that selection, so Backspace or Delete took out only one letter. rtlfix now tells Claude Code which text is selected, at the moment you press Backspace, Delete or Ctrl+H, and Claude Code deletes it as it does on Linux. This works for a selection made by dragging, by a double click (one word) or by a triple click (the whole line), and for a selection that runs over two lines of a long prompt. The clipboard keeps the selected text in reading order.
+- On Windows, a double click on a Persian word in the prompt selected and deleted a different word, such as `آزمایشی` and `یک متن` for a click on `متن`. Claude Code looks for the word in the order it draws the line, not in the order it was typed. rtlfix now finds the word itself with Claude Code's rules (letters, digits and `_ - . / ~ + \` make one word, a run of spaces or of other signs is one piece), and a triple click selects the line.
+- On Windows, Ctrl+C with text selected emptied the prompt. On Linux it only ends the selection and keeps what you typed. It now does the same on Windows. Esc and Ctrl+X keep the selection, as on Linux.
+- The letter under the cursor no longer looks unselected inside a selection.
+- A mouse report or key that reaches rtlfix in two pieces is put back together before it is placed, so a click is not sent to the wrong spot. A lone Esc is passed on after 25 ms.
+- Claude Code itself does not delete selected text in a question's own-answer field, on any system. There, Backspace deletes one letter on Linux, macOS and Windows alike.
+
 ## 1.4.35 (2026-12-20)
 
 On Windows, an answer typed into a question keeps the order it was typed in, and a question's tabs keep theirs. A Persian paragraph that quotes English reads right to left everywhere.
