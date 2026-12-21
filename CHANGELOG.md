@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.35 (2026-12-20)
+
+On Windows, an answer typed into a question keeps the order it was typed in, and a question's tabs keep theirs. A Persian paragraph that quotes English reads right to left everywhere.
+
+- On Windows, an answer typed into a question's own-answer field (Type something) could be drawn in the wrong order once it wrapped onto a second line. The field moves up a row when it wraps, and rtlfix lost track of how the line had been drawn. Claude Code on Windows turns each line around itself, and a line such as `این بخش مهم است ... با style رسمی ... در shared` has two possible original orders that look the same on screen. rtlfix now remembers what you type, in memory only and never saved, and picks the order you typed. This covers every place you type: the prompt, a `/btw` side chat, a question's answer field and its notes. When it has not seen the text being typed, as with a prompt brought back from an earlier session, it reads a typed line right to left, since nine in ten typed lines that mix Persian and English start with Persian.
+- The rule from 1.4.30 that reads a wrapped line by the space Claude Code keeps at its end no longer applies to text that is being typed. The typing field drops that space, so the rule read such lines the wrong way.
+- A Persian paragraph whose first line is mostly an English quotation, such as `Atlas ثبت شد. سایت نوشت «Thank you. Your request has been received and saved.» و ...`, was drawn left to right on that line and right to left on the next. Text inside « » and “ ” no longer counts when rtlfix decides the direction of a line. It already did not count for whole paragraphs. The line now reads right to left on Linux, macOS and Windows. In the other direction, an English sentence that quotes Persian, such as `He wrote «سلام دنیا» in the note.`, now stays left to right.
+- The tabs above a question in Claude Code 2.1.353 (`Ask  میوه   رنگ   Submit`) and the header of a single question (`Ask · میوه`) keep Claude Code's order, with each label shaped in its place and the selected tab still highlighted. They were drawn as one right-to-left line, and on Windows two Persian tabs could change places.
+- On Windows, the list of answers shown before Submit (`میوه:  Not answered`) reads as on Linux. Claude Code turns the label and the answer around separately there, and rtlfix now reads them back the same way.
+- A Claude Code window started before a new version of rtlfix was installed keeps the version it started with. Restart it, for example with `claude --resume`, to use the new one.
+
 ## 1.4.34 (2026-12-20)
 
 A slash command also stays in front at the moment a message is sent.

@@ -1346,3 +1346,56 @@ test('a slash command stays in front of the Persian sentence after it, as it is 
   assert.equal(screen(relayed([`${cup(1, 1)}❯ /home/me/notes.md را ببین`], 40, 2), 40, 2).row(1), `❯ /home/me/notes.md ${joined('را ببین')}`);
   assert.ok(screen(relayed([`${cup(1, 1)}● /btw API برای چیست؟`], 40, 2), 40, 2).row(1).endsWith('/btw API ●'));
 });
+
+test('Claude Code on Windows: an answer typed into a question keeps its order after it wraps and moves up a line', () => {
+  const persian = ['این بخش مهم است. ساده و کوتاه ولی کاملا با style رسمی بنویس. نسخه صوتی آن را در shared', 'folder تیم گذاشتم.'];
+  const english = ['Atlas را برای همه بخش ها با همین نام در فهرست تازه گذاشتم و', 'همه چیز درست است.'];
+  const cols = 7 + [...persian[0]].length + 2;
+  const draw = (visual, top, bottom) => {
+    const v = (s) => (visual ? claudeShown(s) : s);
+    const pointer = `  ${ESC}[38;5;153m❯${ESC}[39m 3. `;
+    const rows = bottom === null ? ['  2. گزینه دوم', '     توضیح کوتاه', pointer + v(top)] : ['  2. گزینه دوم', pointer + v(top), `       ${v(bottom)}`];
+    const at = cup(3, 8 + [...(bottom ?? top)].length);
+    return frame(rows.map((l, i) => `${cup(i + 1, 1)}${ESC}[2K${l}`).join('') + at);
+  };
+  const shown = (visual, typed, [top, bottom]) => {
+    const r = new Relay({ cols, rows: 4, visual });
+    if (typed) r.input(Buffer.from(`${top} ${bottom}`));
+    const t = screen(Buffer.concat([r.push(Buffer.from(draw(visual, top, null))), r.push(Buffer.from(draw(visual, top, bottom))), r.tick()]), cols, 4);
+    return [t.row(2), t.row(3)];
+  };
+  const linux = shown(false, false, persian);
+  assert.ok(linux[0].endsWith(`${joined('این')} .3 ❮`), linux[0]);
+  for (const typed of [true, false]) assert.deepEqual(shown(true, typed, persian), linux, `typed ${typed}`);
+  assert.deepEqual(shown(true, true, english), shown(false, false, english));
+});
+
+test('a Persian paragraph whose first line is mostly an English quotation reads right to left on every line', () => {
+  const lines = ['Atlas ثبت شد. سایت نوشت «Thank you. Your request has been received and ', 'saved.» و ایمیل «Atlas Request Received» هم به ایمیل شما رسید.'];
+  const draw = (visual) => [lines.map((l, i) => `${cup(i + 1, 1)}${i ? '  ' : '● '}${visual ? claudeShown(l) : l}`).join('') + cup(4, 1)];
+  const linux = screen(relayed(draw(false), 80, 4), 80, 4);
+  const windows = screen(relayed(draw(true), 80, 4, { visual: true }), 80, 4);
+  assert.ok(linux.row(1).endsWith(`${joined('ثبت')} Atlas ●`), linux.row(1));
+  assert.ok(linux.row(2).endsWith('«.saved'), linux.row(2));
+  for (const y of [1, 2]) assert.equal(windows.row(y), linux.row(y));
+  const english = screen(relayed([`${cup(1, 1)}● He wrote «سلام دنیا» in the note and left.`], 80, 2), 80, 2).row(1);
+  assert.equal(english, `● He wrote «${joined('سلام دنیا')}» in the note and left.`);
+});
+
+test('the tabs of a question keep their order and highlight in the layout of Claude Code 2.1.353, also with one question', () => {
+  for (const visual of [false, true]) {
+    const fa = (s) => (visual ? rev(s) : s);
+    const tabs = screen(relayed([`${cup(1, 1)}  ${ESC}[1mAsk${ESC}[22m ${ESC}[1;7m ${fa('میوه')} ${ESC}[22;27m  ${fa('رنگ')}   Submit${cup(3, 1)}`], 40, 3, { visual }), 40, 3);
+    assert.equal(tabs.row(1), `  Ask  ${joined('میوه')}   ${joined('رنگ')}   Submit`, `visual ${visual}`);
+    assert.ok([6, 7, 10, 11].every((x) => tabs.term.scr[0].at[x].st.v) && !tabs.term.scr[0].at[14].st.v);
+    const one = screen(relayed([`${cup(1, 1)}  ${ESC}[1mAsk${ESC}[22m${ESC}[38;5;248m · ${ESC}[39m${fa('میوه')}${cup(3, 1)}`], 40, 3, { visual }), 40, 3);
+    assert.equal(one.row(1), `  Ask · ${joined('میوه')}`, `visual ${visual}`);
+  }
+});
+
+test('Claude Code on Windows: the answers listed before Submit read as on Linux', () => {
+  const row = (visual) => [`${cup(1, 1)}  ${ESC}[1m${visual ? rev('میوه:') : 'میوه:'}${ESC}[22m  ${ESC}[38;5;248mNot answered${ESC}[39m${cup(3, 1)}`];
+  const linux = screen(relayed(row(false), 40, 3), 40, 3).row(1);
+  assert.ok(linux.endsWith(`Not answered  :${joined('میوه')}`), linux);
+  assert.equal(screen(relayed(row(true), 40, 3, { visual: true }), 40, 3).row(1), linux);
+});

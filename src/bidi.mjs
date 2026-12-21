@@ -957,6 +957,8 @@ export function fromVisual(cps, p, hint = null, known = null, fit = null) {
 }
 
 const CODE = new Set([0x3d, 0x3b, 0x7b, 0x7d, 0x3c, 0x3e]);
+const OPENS = new Set([0xab, 0x201c]);
+const CLOSES = new Set([0xbb, 0x201d]);
 
 export function leansRtl(cps) {
   let rWords = 0;
@@ -966,6 +968,7 @@ export function leansRtl(cps) {
   let last = -1;
   let prev = -1;
   let quoted = false;
+  let cited = false;
   for (let k = 0; k < cps.length; k++) {
     const cp = cps[k];
     const c = bidiClass(cp);
@@ -974,7 +977,12 @@ export function leansRtl(cps) {
       prev = -1;
       continue;
     }
-    if (quoted) continue;
+    if (OPENS.has(cp) || CLOSES.has(cp)) {
+      cited = OPENS.has(cp);
+      prev = -1;
+      continue;
+    }
+    if (quoted || cited) continue;
     if (CODE.has(cp)) return false;
     if (c === NSM || c === BN) continue;
     const d = c === L ? L : c === R || c === AL ? R : -1;

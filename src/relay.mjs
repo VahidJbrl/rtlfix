@@ -4,6 +4,7 @@ import {
 } from './bidi.mjs';
 import { shapeCps, isArabic } from './shaping.mjs';
 import { halfSpaces, WordBook } from './zwnj.mjs';
+import { Typed } from './typed.mjs';
 import { cpWidth } from './width.mjs';
 
 const DEC_SPECIAL = '◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·';
@@ -410,6 +411,8 @@ export class Relay {
     this.views = new Map();
     this.typing = null;
     this.words = new WordBook();
+    this.keys = new Typed();
+    this.lore = visual ? new Lore(this) : null;
     this.bare = false;
     this.inside = false;
   }
@@ -490,6 +493,7 @@ export class Relay {
   }
 
   input(buf) {
+    this.keys.feed(buf);
     if (!buf.includes(0x1b)) return buf;
     const row = this.scr[this.y];
     const seg = row && row.shown && row.segs ? row.segs.find((g) => this.x >= g.a && this.x < g.b) : null;
@@ -1809,7 +1813,7 @@ export class Relay {
 
   _drawRow(row, y, above, views = []) {
     const outer = TRUTH;
-    TRUTH = this.truth;
+    TRUTH = this.truth || this.keys.text ? this.lore : null;
     try {
       return views.length ? this._paintViews(row, y, views) : this._paintRow(row, y, above);
     } finally {
@@ -1869,6 +1873,7 @@ export class Relay {
     if (!sub) {
       sub = new Relay({ cols, rows: 1, visual: this.visual, markCells: this.markCells, truth: this.truth });
       sub.words = this.words;
+      sub.keys = this.keys;
       sub.inside = paper >= 0;
       this.views.set(id, sub);
     }
@@ -1903,7 +1908,7 @@ export class Relay {
 
   _relayout() {
     const outer = TRUTH;
-    TRUTH = this.truth;
+    TRUTH = this.truth || this.keys.text ? this.lore : null;
     const scr = this.scr;
     const done = [];
     this.drawn = this.epoch++;
@@ -2048,10 +2053,12 @@ export class Relay {
     }
     if (!down.length) return null;
     const all = up.concat(down);
+    const low = Math.min(...all.map((r) => r.x));
     return {
+      edited: this.y >= y - up.length && this.y <= y + down.length && this.x >= Math.min(low, vb),
       next: down[0].row,
       last: down[down.length - 1].x,
-      low: Math.min(...all.map((r) => r.x)),
+      low,
       top: Math.max(...all.map((r) => end(r.row))),
       a,
       b,
@@ -2341,18 +2348,37 @@ function chipBar(ch, at, cols, visual) {
   while (x < cols) {
     if (gap(x)) { x++; continue; }
     const a = x;
-    if (!visual && !mark(a)) return null;
     while (!gap(x) || !gap(x + 1)) if (++x - a > 32) return null;
     let p = -1;
     if (x - a === 1 && mark(a)) p = 0;
     else if (x - a > 2 && mark(a) && isSpace(ch[a + 1])) p = 0;
     else if (visual && x - a > 2 && mark(x - 1) && isSpace(ch[x - 2])) p = 1;
-    if (p < 0) return null;
     chips.push({ a, b: x, p });
   }
-  if (chips.length < 3) return null;
   for (const c of chips) for (let k = c.a; k < c.b; k++) if (isBox(ch[k]) || isEdge(ch[k])) return null;
-  return chips;
+  if (chips.length >= 3 && chips.every((c) => c.p >= 0 && (visual || mark(c.a)))) return chips;
+  const tabs = chips.length >= 3 && chips.filter((c) => litChip(ch, at, c, cols)).length === 1 ? chips : headerChips(ch, at, chips, cols);
+  if (!tabs) return null;
+  for (const c of tabs) c.p = strongEnds(ch, c.a, c.b)[0] === 1 ? 1 : 0;
+  return tabs;
+}
+
+function litChip(ch, at, c, cols) {
+  if (c.a < 1 || c.b >= cols || !isSpace(ch[c.a - 1]) || !isSpace(ch[c.b])) return false;
+  for (let k = c.a - 1; k <= c.b; k++) if (!at[k].st.v) return false;
+  return true;
+}
+
+function headerChips(ch, at, chips, cols) {
+  if (chips.length !== 1) return null;
+  const { a, b } = chips[0];
+  let k = a;
+  while (k < b && !isSpace(ch[k])) k++;
+  if (k === a || k + 3 >= b || ch[k + 1] !== '\u00b7' || !isSpace(ch[k + 2]) || isSpace(ch[k + 3])) return null;
+  for (let x = a; x < k; x++) if (!at[x].st.b) return null;
+  if (at[k + 1].st.b || !hasRtlText(ch, k + 3, b) || b - k - 3 > 24) return null;
+  for (let x = k + 3; x < b; x++) if (isSpace(ch[x]) && isSpace(ch[x + 1] ?? ' ')) return null;
+  return [{ a, b: k, p: 0 }, { a: k + 1, b: k + 2, p: 0 }, { a: k + 3, b, p: 0 }];
 }
 
 function chipSource(ch, at, cols, chips) {
@@ -2447,6 +2473,23 @@ function logicalLine(line) {
     return first === 1 || last === 1 ? 1 : 0;
   });
   return g.slice(0, a).join('') + visualOrder(levels).map((k) => g[a + k]).join('') + g.slice(b).join('');
+}
+
+class Lore {
+  constructor(relay) {
+    this.relay = relay;
+  }
+
+  get version() {
+    return this.relay.truth ? this.relay.truth.version : 0;
+  }
+
+  knows(text) {
+    const truth = this.relay.truth;
+    const saved = truth ? truth.knows(text) : 0;
+    const typed = this.relay.keys.knows(text);
+    return typed ? Math.max(saved || 0, typed) : saved;
+  }
 }
 
 const UNDONE = new Map();
@@ -2595,7 +2638,7 @@ function markAt(row, cols) {
 }
 
 function wrapped(para, vb, v1) {
-  return Boolean(para) && para.last === vb && para.low >= vb && v1 < para.top && wraps(para, v1);
+  return Boolean(para) && !para.edited && para.last === vb && para.low >= vb && v1 < para.top && wraps(para, v1);
 }
 
 function opensLtr(para) {
@@ -2734,12 +2777,16 @@ function leftAligned(cells, levels) {
 }
 
 function toLogical(ch, at, b0, cells, levels, cols) {
+  return inOrder(ch, at, b0, cells, visualOrder(levels), cols);
+}
+
+function inOrder(ch, at, b0, cells, order, cols) {
   const nch = ch.slice();
   const nat = at.slice();
   const org = new Int16Array(cols);
   for (let k = 0; k < cols; k++) org[k] = k;
   let x = b0;
-  for (const k of visualOrder(levels)) {
+  for (const k of order) {
     const c = cells[k];
     nch[x] = c.ch;
     nat[x] = c.at;
@@ -2748,6 +2795,46 @@ function toLogical(ch, at, b0, cells, levels, cols) {
     x += c.w;
   }
   return [nch, nat, org];
+}
+
+const sameLook = (p, q) => p.st.fg === q.st.fg && p.st.bg === q.st.bg && !p.st.b === !q.st.b && !p.st.v === !q.st.v;
+
+function labelBoxes(ch, at, x0, x1) {
+  const boxes = [];
+  let s = x0;
+  for (let x = x0; x + 1 < x1; x++) {
+    if (!isSpace(ch[x]) || !isSpace(ch[x + 1])) continue;
+    let e = x;
+    while (e < x1 && isSpace(ch[e])) e++;
+    if (e >= x1) break;
+    if (x > s && !sameLook(at[x - 1], at[e])) {
+      boxes.push([s, x]);
+      s = e;
+    }
+    x = e - 1;
+  }
+  if (!boxes.length) return null;
+  boxes.push([s, x1]);
+  const [a, b] = boxes[0];
+  for (let x = a; x < b; x++) if (!isSpace(ch[x]) && !at[x].st.b) return null;
+  return ch[a] === ':' || ch[b - 1] === ':' ? boxes : null;
+}
+
+function boxOrder(ch, at, boxes, x0, x1, cols) {
+  const cells = cellsOf(ch, at, x0, x1, cols);
+  const order = [];
+  let k = 0;
+  for (const [s, e] of boxes) {
+    while (k < cells.length && cells[k].x < s) order.push(k++);
+    const from = k;
+    while (k < cells.length && cells[k].x < e) k++;
+    if (k > from && hasRtlText(ch, s, e)) {
+      const read = undoLine(cpsOf(cells.slice(from, k)), () => (strongEnds(ch, s, e)[0] === 1 ? 1 : 0));
+      for (const m of visualOrder(read.levels)) order.push(from + m);
+    } else for (let m = from; m < k; m++) order.push(m);
+  }
+  while (k < cells.length) order.push(k++);
+  return { cells, order };
 }
 
 function turnedAt(cells, { levels, turns }) {
@@ -2799,7 +2886,14 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
     let extra = vb > x0;
     const [first, last] = strongEnds(ch, vb, v1);
     let open = false;
-    if (first >= 0 && (!ctx || hasRtlText(ch, vb, v1))) {
+    const boxes = whole && vb === v0 && first >= 0 ? labelBoxes(ch, at, vb, v1) : null;
+    if (boxes) {
+      const { cells, order } = boxOrder(ch, at, boxes, vb, v1, cols);
+      [ch, at, org] = inOrder(ch, at, cells[0].x, cells, order, cols);
+      [m0, j, b0] = leadOf(ch, at, a, b, false, lit);
+      b1 = b;
+      while (b1 > b0 && blankCell(ch[b1 - 1], at[b1 - 1])) b1--;
+    } else if (first >= 0 && (!ctx || hasRtlText(ch, vb, v1))) {
       let cells = cellsOf(ch, at, extra ? x0 : vb, v1, cols);
       const prev = row.seen === epoch ? row.prior : row.shown ? row.lch : null;
       const before = prev && prev.length === cols ? prev : null;
@@ -2852,6 +2946,7 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
         open = true;
         const vote = edgeVote(ch, vb, 1) + edgeVote(ch, v1 - 1, -1) + stopVote(ch, vb, v1);
         if (vote) return vote > 0 ? 1 : 0;
+        if (para && para.edited) return 1;
         if (!whole) return para && para.last === vb && para.low >= vb && wraps(para, v1) && !opensLtr(para) ? 0 : 1;
         return below && continues(below, x0, cols) && !roomFor(below, v1, cols) ? 0 : 1;
       }, hint);
