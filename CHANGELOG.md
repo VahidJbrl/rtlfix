@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.33 (2026-12-20)
+
+A slash command stays in front of the Persian sentence typed after it.
+
+- In `/btw API برای چیست؟` the command and the English word after it were drawn as one English phrase, so read right to left the line seemed to start with `API` and then `/btw`. rtlfix now keeps a command at the start of what you type apart from the sentence after it: the command comes first, at the right end of a Persian line, and the sentence is drawn as it would be on its own. This holds while you type, for a message you sent, for a prompt you bring back with the up arrow, and for the question at the top of the `/btw` panel.
+- On Windows, a line of this kind that is drawn in one go, such as a message you sent, a prompt brought back with the up arrow or the question in the `/btw` panel, could come out with the command at the left end and its slash on the wrong side, as `btw/`. It is now drawn as on Linux.
+- On Windows, the question at the top of the `/btw` panel keeps the spelling you typed, like the prompt and your messages. 1.4.32 added half-spaces to it.
+- A Claude Code window started before a new version of rtlfix was installed keeps the version it started with. Restart it, for example with `claude --resume`, to use the new one.
+
 ## 1.4.32 (2026-12-20)
 
 Persian half-spaces are drawn again where Claude Code drops them, and a `/btw` side chat is laid out like a screen of its own.

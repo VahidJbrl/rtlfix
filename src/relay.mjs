@@ -1790,6 +1790,11 @@ export class Relay {
     if (typed) this.typing = row;
     if (this.inside) typed = Boolean(row.at[b - 1].st.bg) || (y === 0 && row.at.some((at) => at.st.v));
     for (let x = a; x < b && !typed && !this.inside; x++) typed = row.ch[x] !== '' && isRtlText(row.ch[x].codePointAt(0)) && Boolean(row.at[x].st.bg);
+    if (!typed && !this.inside) {
+      let m = a;
+      while (m < b && isSpace(row.ch[m])) m++;
+      typed = echoed(row.ch, m, m);
+    }
     const truth = this.truth;
     if (!truth) return typed ? null : (text) => halfSpaces(text, this.words);
     return (text) => truth.halves(text) || (typed ? [] : halfSpaces(text, truth.words));
@@ -2524,6 +2529,33 @@ function leadOf(ch, at, a, b, loose = false, fill = null) {
   return [m0, j, b0];
 }
 
+const PROMPT = '\u276f';
+const COMMAND = /^\/[A-Za-z][\w:-]*$/;
+
+const echoed = (ch, m0, b0) => (ch[m0] === PROMPT ? b0 > m0 : b0 === m0 && ch.slice(b0, b0 + 5).join('') === '/btw ');
+
+function commandEnd(ch, x, b) {
+  let e = x;
+  while (e < b && ch[e] !== '' && !isSpace(ch[e])) e++;
+  return e < b && COMMAND.test(ch.slice(x, e).join('')) ? e : -1;
+}
+
+function opensCommand(cells, levels, plain) {
+  const order = visualOrder(levels);
+  let s = '';
+  let k = 0;
+  for (; k < order.length; k++) {
+    const c = cells[order[k]].ch;
+    if (!isSpace(c)) s += c;
+    else if (s) break;
+  }
+  if (k === order.length || !COMMAND.test(s)) return false;
+  if (plain) return true;
+  const look = cells[order[k - 1]].at.st.fg;
+  while (k < order.length && isSpace(cells[order[k]].ch)) k++;
+  return k < order.length && cells[order[k]].at.st.fg !== look;
+}
+
 function labelEnd(ch, at, x, b, loose = false) {
   let k = x;
   while (k < b && k - x < 24 && ch[k] !== '' && bidiClass(ch[k].codePointAt(0)) === L) k++;
@@ -2798,6 +2830,7 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
           const p1 = agree(c[1].levels);
           if (p0 !== p1 && Math.max(p0, p1) > 2) return p0 > p1 ? 0 : 1;
         }
+        if (whole && echoed(ch, v0, vb) && opensCommand(cells, c[0].levels, cursorX < 0)) return 0;
         if (first === 0 && last === 1 && wrapped(para, vb, v1)) return 0;
         if (first === 0 && vb > v0 && dotLead(ch, v0, vj)) return 0;
         if (first === 0 && last === 1 && vb > v0 && joinerFirst(cells, c[1].levels)) return 0;
@@ -2900,9 +2933,12 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
   const bidiCps = [];
   const bidiAt = [];
   const marked = pl === 1 && b0 > m0 ? j : -1;
+  const said = pl === 1 && whole && echoed(ch, m0, b0) ? commandEnd(ch, b0, b1) : -1;
   for (const u of units) {
     at0.push(cps.length);
     if (u.x === marked || (turned && turned.has(u.x))) bidiCps.push(0x200f);
+    if (said > 0 && u.x === b0) bidiCps.push(0x2066);
+    else if (said > 0 && u.x === said) bidiCps.push(0x2069);
     bidiAt.push(bidiCps.length);
     let first = true;
     for (const c of u.text) {
