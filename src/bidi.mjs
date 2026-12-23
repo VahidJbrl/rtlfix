@@ -570,6 +570,17 @@ const LEAD_WORDS = words('n s e w ne nw se sw am pm gb mb kb tb km kg ms kib mib
 const YEAR_WORDS = words('\u062f\u0631 \u0627\u0632 \u0628\u0647 \u0628\u0627 \u0628\u0631\u0627\u06cc');
 const UNITS = words('\u0631\u0627 \u0631\u0648\u0632 \u0633\u0627\u0644 \u0645\u0627\u0647 \u0647\u0641\u062a\u0647 \u0633\u0627\u0639\u062a \u062f\u0642\u06cc\u0642\u0647 \u0633\u0647\u0645 \u0646\u0641\u0631 \u0628\u0627\u0631 \u062f\u0631\u0635\u062f \u062f\u0644\u0627\u0631 \u062a\u0648\u0645\u0627\u0646 \u0647\u0632\u0627\u0631 \u0645\u06cc\u0644\u06cc\u0648\u0646');
 const HOUR = '\u0633\u0627\u0639\u062a';
+const ENDINGS = words('\u0647\u0627 \u0647\u0627\u06cc \u0647\u0627\u06cc\u06cc \u0647\u0627\u06cc\u0645 \u0647\u0627\u06cc\u062a \u0647\u0627\u06cc\u0634 ' +
+  '\u0647\u0627\u06cc\u0645\u0627\u0646 \u0647\u0627\u06cc\u062a\u0627\u0646 \u0647\u0627\u06cc\u0634\u0627\u0646');
+
+function aloneEnding(cps, i) {
+  const prev = i > 0 ? cps[i - 1] : -1;
+  if (cps[i] !== 0x647 || scriptOf(prev) >= 0 || isDigitCp(prev)) return false;
+  let j = i;
+  while (j < cps.length && scriptOf(cps[j]) === R) j++;
+  if (j - i > 6 || (j < cps.length && (scriptOf(cps[j]) >= 0 || isDigitCp(cps[j])))) return false;
+  return ENDINGS.has(String.fromCodePoint(...cps.slice(i, j)).replace(/\u064a/g, '\u06cc'));
+}
 const scriptOf = (cp) => {
   if (cp < 0) return -1;
   const c = bidiClass(cp);
@@ -652,14 +663,28 @@ function pairUp(cps, idx, swapped) {
   return out;
 }
 
-function numberRuns(t, p) {
+function endingAfter(t, cps, b) {
+  let e = -1;
+  for (let j = b; j < t.length && t[j] !== L; j++) if (t[j] === R || t[j] === AL) e = j;
+  if (e < 0) return false;
+  let s = e;
+  while (s > b && (t[s - 1] === R || t[s - 1] === AL)) s--;
+  return e - s < 6 && ENDINGS.has(String.fromCodePoint(...cps.slice(s, e + 1).reverse()).replace(/\u064a/g, '\u06cc'));
+}
+
+function numberRuns(t, p, cps) {
   const n = t.length;
   const runs = [];
   const strongAt = (k) => (t[k] === L || t[k] === R || t[k] === AL ? t[k] : -1);
+  const joint = (k, wide) => (t[k] === CS || t[k] === ES || (wide && (cps[k] === 0x66b || cps[k] === 0x66c))) && k + 1 < n && t[k + 1] === EN;
+  const endOf = (k, wide) => {
+    let b = k + 1;
+    while (b < n && (t[b] === EN || joint(b, wide))) b++;
+    return b;
+  };
   for (let k = 0; k < n; k++) {
     if (t[k] !== EN || (k > 0 && t[k - 1] === EN)) continue;
-    let b = k + 1;
-    while (b < n && (t[b] === EN || ((t[b] === CS || t[b] === ES) && b + 1 < n && t[b + 1] === EN))) b++;
+    let b = endOf(k, false);
     let left = -1;
     for (let j = k - 1; j >= 0 && left < 0; j--) left = strongAt(j);
     let right = -1;
@@ -675,9 +700,12 @@ function numberRuns(t, p) {
       alt = right < 0 ? -1 : def === back ? right : back;
     }
     const glued = (k > 0 && t[k - 1] === L) || (b < n && t[b] === L);
+    const wide = !p && k > 0 && t[k - 1] === L && (right === R || right === AL) ? endOf(k, true) : -1;
+    const loose = wide > 0 && endingAfter(t, cps, wide);
+    if (loose) b = wide;
     const marked = p === 1 && left !== L && right === L && !glued;
     if (marked && left < 0) alt = R;
-    runs.push({ a: k, b, def, alt: alt === def || glued ? -1 : alt, marked });
+    runs.push({ a: k, b, def, alt: alt === def || (glued && !loose) ? -1 : alt, marked, loose });
     k = b - 1;
   }
   return runs;
@@ -768,6 +796,7 @@ function oddness(cps, mixed) {
     const c = cps[i];
     const prev = i > 0 ? cps[i - 1] : -1;
     const next = i + 1 < n ? cps[i + 1] : -1;
+    if (aloneEnding(cps, i)) pen++;
     if (LINKS.has(c) && scriptOf(prev) >= 0 && scriptOf(next) >= 0 && scriptOf(prev) !== scriptOf(next)) pen++;
     if (mixed && scriptOf(prev) === R && scriptOf(c) === L) pen++;
     if (STOPS.has(c)) {
@@ -889,16 +918,23 @@ export function fromVisual(cps, p, hint = null, known = null, fit = null) {
     if (t0[k] === BN) t0[k] = ON;
     else if (t0[k] === NSM) t0[k] = k ? t0[k - 1] : p ? R : L;
   }
-  const runs = numberRuns(t0, p);
+  const runs = numberRuns(t0, p, cps);
   const open = [];
-  runs.forEach((run, i) => { if (run.alt >= 0) open.push(i); });
+  const loose = [];
+  runs.forEach((run, i) => { if (run.alt >= 0) (run.loose ? loose : open).push(i); });
+  const free = open.concat(loose);
+  const flipped = (idx, mask) => {
+    const flip = runs.map(() => 0);
+    idx.forEach((i, bit) => { if ((mask >> bit) & 1) flip[i] = 1; });
+    return flip;
+  };
   const both = cps.some((cp) => BRACKET_TYPE.has(cp)) ? [p === 1, p !== 1] : [p === 1];
   let top = null;
   for (const swappedFirst of both) {
     let cur = tryVisual(cps, t0, p, runs, runs.map((run) => (run.marked ? 1 : 0)), swappedFirst, hint);
-    for (let round = 0; round <= 2 * open.length; round++) {
+    for (let round = 0; round <= 2 * free.length; round++) {
       let best = cur;
-      for (const i of open) {
+      for (const i of free) {
         const flip = cur.flip.slice();
         flip[i] ^= 1;
         const next = tryVisual(cps, t0, p, runs, flip, swappedFirst, hint);
@@ -913,38 +949,45 @@ export function fromVisual(cps, p, hint = null, known = null, fit = null) {
   let score = 0;
   if (known) {
     score = (top.ok && known(top.text)) || 0;
-    if (score < 2 && open.length <= plausible(cps, t0, known)) {
-      search: for (const swappedFirst of both) {
-        for (let mask = 0; mask < 1 << open.length; mask++) {
-          const flip = runs.map(() => 0);
-          open.forEach((i, bit) => { if ((mask >> bit) & 1) flip[i] = 1; });
-          const c = tryVisual(cps, t0, p, runs, flip, swappedFirst, hint);
+    const limit = score < 2 ? plausible(cps, t0, known) : 0;
+    const scan = (idx, from) => {
+      for (const swappedFirst of both) {
+        for (let mask = from; mask < 1 << idx.length; mask++) {
+          const c = tryVisual(cps, t0, p, runs, flipped(idx, mask), swappedFirst, hint);
           const k = (c.ok && known(c.text)) || 0;
           if (k > score) {
             pick = c;
             score = k;
-            if (score === 2) break search;
+            if (score === 2) return;
           }
         }
       }
-    }
+    };
+    if (score < 2 && open.length <= limit) scan(open, 0);
+    if (score < 2 && loose.length && free.length <= limit) scan(free, 1 << open.length);
   }
   let searched = false;
-  if (fit && !(pick.ok && fit(pick.levels)) && open.length <= FIT_RUNS) {
+  if (fit && !(pick.ok && fit(pick.levels))) {
     let best = null;
     let most = 0;
-    for (const swappedFirst of both) {
-      for (let mask = 0; mask < 1 << open.length; mask++) {
-        const flip = runs.map(() => 0);
-        open.forEach((i, bit) => { if ((mask >> bit) & 1) flip[i] = 1; });
-        const c = tryVisual(cps, t0, p, runs, flip, swappedFirst, hint);
-        if (!c.ok || !fit(c.levels)) continue;
-        const k = (known && known(c.text)) || 0;
-        if (!best || k > most || (k === most && better(c, best))) {
-          best = c;
-          most = k;
+    let strict = false;
+    const scan = (idx, from) => {
+      for (const swappedFirst of both) {
+        for (let mask = from; mask < 1 << idx.length; mask++) {
+          const c = tryVisual(cps, t0, p, runs, flipped(idx, mask), swappedFirst, hint);
+          if (!c.ok || !fit(c.levels)) continue;
+          const k = (known && known(c.text)) || 0;
+          if (!best || k > most || (!strict && k === most && better(c, best))) {
+            best = c;
+            most = k;
+          }
         }
       }
+    };
+    if (open.length <= FIT_RUNS) scan(open, 0);
+    if (loose.length && free.length <= FIT_RUNS && (!best || (known && most < 2))) {
+      strict = Boolean(best);
+      scan(free, 1 << open.length);
     }
     if (best) {
       pick = best;

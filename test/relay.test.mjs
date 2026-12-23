@@ -1410,3 +1410,54 @@ test('Claude Code on Windows: the answers listed before Submit read as on Linux'
   assert.ok(linux.endsWith(`Not answered  :${joined('میوه')}`), linux);
   assert.equal(screen(relayed(row(true), 40, 3, { visual: true }), 40, 3).row(1), linux);
 });
+
+test('Claude Code on Windows: a number stays in its own column after a cell that starts with an English word and a Persian plural ending', () => {
+  const cells = [['مورد', 'مقدار'], ['appهای تازه', '14.2'], ['GPUها', '24 GB'], ['fileهای قدیمی', '۱۲٫۵'], ['نسخه اصلی', '15.0']];
+  const w = cells[0].map((_, i) => Math.max(...cells.map((r) => [...r[i]].length)));
+  const line = (l, m, r) => l + w.map((n) => '─'.repeat(n + 2)).join(m) + r;
+  const row = (r) => '│' + r.map((c, i) => ` ${c}${' '.repeat(w[i] - [...c].length)} `).join('│') + '│';
+  const rows = [line('┌', '┬', '┐'), row(cells[0]), line('├', '┼', '┤')];
+  cells.slice(1).forEach((r, k) => rows.push(row(r), line(...(k < cells.length - 2 ? ['├', '┼', '┤'] : ['└', '┴', '┘']))));
+  const draw = (visual) => rows.map((r, y) => `${cup(y + 1, 1)}  ${visual ? claudeRow(r) : r}`).join('');
+  const n = rows.length + 1;
+  const linux = screen(relayed([draw(false)], 60, n), 60, n);
+  for (const truth of [null, truthOf(cells.map((r) => `| ${r.join(' | ')} |`))]) {
+    const windows = screen(relayed([draw(true)], 60, n, { visual: true, truth }), 60, n);
+    for (let y = 1; y <= rows.length; y++) assert.equal(windows.row(y), linux.row(y), rows[y - 1]);
+  }
+  assert.ok(linux.row(4).endsWith(`${joined('های تازه')}app │ 14.2  │`), linux.row(4));
+  assert.ok(linux.row(6).endsWith(` ${joined('ها')}GPU │ 24 GB │`), linux.row(6));
+  assert.ok(linux.row(8).endsWith(`${joined('های قدیمی')}file │ ۱۲٫۵  │`), linux.row(8));
+});
+
+test('Claude Code on Windows: a number after an English word with a Persian plural ending stays at the end, as it is typed and in a side chat', () => {
+  const moved = ['appهای تازه: 14.2', 'GPUهای ما: 24 GB', 'GPUها ۲', `app${HALF}های تازه: ۱۴٫۲`];
+  const kept = ['S20 و S21 هر دو آماده اند.', 'D1 در برنامه نیست.', 'GPT4 خوب است.', 'X100 با قیمت $9.99 رسید.'];
+  for (const text of [...moved, ...kept]) {
+    for (const truth of [null, truthOf([`- ${text}`])]) {
+      const { linux, windows } = both(text, 60, truth);
+      assert.equal(stripped(windows), stripped(linux), text);
+    }
+  }
+  assert.ok(both('GPUها ۲').linux.endsWith(`۲ ${joined('ها')}GPU -`), both('GPUها ۲').linux);
+  assert.ok(both('S20 و S21 هر دو آماده اند.').linux.endsWith(`S21 ${joined('و')} S20 -`));
+  const typing = (typed, v) => [...typed].map((_, i) => frame(`${cup(2, 1)}${ESC}[2K❯ ${v([...typed].slice(0, i + 1).join(''))}${cup(2, 4 + i)}`));
+  for (const typed of ['GPUها 2', 'appهای تازه: 14.2']) {
+    const linux = screen(relayed(typing(typed, (s) => s), 40, 3), 40, 3).row(2);
+    assert.ok(linux.endsWith(`GPU ❮`) || linux.endsWith(`app ❮`), linux);
+    for (const keys of [true, false]) {
+      const r = new Relay({ cols: 40, rows: 3, visual: true });
+      if (keys) r.input(Buffer.from(typed));
+      const t = screen(Buffer.concat([...typing(typed, claudeShown).map((f) => r.push(Buffer.from(f))), r.tick()]), 40, 3);
+      assert.equal(t.row(2), linux, `${typed} typed ${keys}`);
+    }
+  }
+  const answer = (v) => [`● ${v('GPUها ۲')}`, `  - ${v('appهای تازه: 14.2')}`];
+  const side = (visual) => {
+    const { bytes, height } = sideChat({ answer: answer(visual ? claudeShown : (s) => s) });
+    const t = screen(relayed([bytes], 60, height, { visual }), 60, height);
+    return [t.row(4), t.row(5)];
+  };
+  assert.ok(side(false)[0].includes(`۲ ${joined('ها')}GPU ●`), side(false)[0]);
+  assert.deepEqual(side(true), side(false));
+});

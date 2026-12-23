@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.37 (2026-12-23)
+
+On Windows, a number stays in its place after an English word that carries a Persian plural ending, in tables, answers and typed text.
+
+- Claude Code on Windows turns each line around itself. When an English word is written together with a Persian plural ending, such as `appهای تازه` or `GPUها`, and a number comes at the end of the Persian part, Claude Code draws that number right next to the English word. A table row `| appهای تازه | 14.2 |` came out as `app14.2 │ های تازه`, with the number in the wrong column and a column line inside the first cell, and a line such as `appهای تازه: 14.2` read `app14.2 :های تازه`. rtlfix took a number that touches an English word on screen as part of that word, as in `GPT4` or `x86`, so it never tried the order in which the number belongs to the Persian part, even when the column lines of the table or the text Claude saved pointed to it. It now tries that order as well, but only when the Persian part starts with a plural ending (`ها`, `های`, `هایی` and their forms), since only then can the way Claude Code turns the line bring the number next to the English word. A plural ending that would stand alone as a word also counts against a reading, so the right order is found without the saved text too, as in a `/btw` answer or while an answer is still coming in. A number in Persian digits with the Persian decimal mark, such as `۱۴٫۲`, moves as one number.
+- This holds wherever Claude Code draws text on Windows: tables and lines in answers, `/btw` answers, and what you type in the prompt, a `/btw` side chat or a question's answer field, also for a prompt brought back from an earlier session. A number written together with an English word, such as `S20`, `D1`, `GPT4` or `X100`, stays with it as before. Linux and macOS draw every line exactly as before.
+- A Claude Code window started before a new version of rtlfix was installed keeps the version it started with. Restart it, for example with `claude --resume`, to use the new one.
+
 ## 1.4.36 (2026-12-20)
 
 On Windows, text you select in the prompt with the mouse is deleted by Backspace or Delete, as on Linux and macOS.
