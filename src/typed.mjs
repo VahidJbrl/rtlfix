@@ -1,4 +1,4 @@
-import { signature, shape } from './transcript.mjs';
+import { signature, shape, breaks, placeHalves } from './transcript.mjs';
 
 const KEEP = 8000;
 const SHORTEST = 8;
@@ -29,9 +29,17 @@ export class Typed {
     this.rest = '';
     this.pasting = false;
     this.decoder = new TextDecoder('utf-8');
+    this.version = 0;
+    this.spare = false;
+    this._changed();
+  }
+
+  _changed() {
+    this.version++;
     this.sig = null;
     this.form = null;
-    this.spare = false;
+    this.lines = null;
+    this.mask = null;
   }
 
   feed(buf) {
@@ -100,30 +108,39 @@ export class Typed {
     const k = flat.lastIndexOf(want);
     if (k < 0) return;
     this.text = this.text.slice(0, at[k]) + this.text.slice(at[k + want.length - 1] + 1);
-    this.sig = null;
-    this.form = null;
+    this._changed();
   }
 
   _add(t) {
     if (!t) return;
     this.text += t;
     if (this.text.length > KEEP) this.text = this.text.slice(this.text.length - KEEP);
-    this.sig = null;
-    this.form = null;
+    this._changed();
   }
 
   _erase(rx) {
     const next = this.text.replace(rx, '');
     if (next === this.text) return;
     this.text = next;
-    this.sig = null;
-    this.form = null;
+    this._changed();
+  }
+
+  halves(text) {
+    if (!this.text.includes('\u200c')) return null;
+    const s = signature(text);
+    this.sig ??= signature(this.text);
+    this.mask ??= breaks(this.text);
+    const at = s ? this.sig.lastIndexOf(s) : -1;
+    return placeHalves(text, s, at < 0 ? null : this.mask.slice(at, at + s.length));
   }
 
   knows(text) {
     if (!this.text) return 0;
     const s = signature(text);
-    if (s.length < SHORTEST) return null;
+    if (s.length < SHORTEST) {
+      this.lines ??= new Set(this.text.split('\n').map(shape));
+      return this.lines.has(shape(text)) ? 2 : null;
+    }
     this.sig ??= signature(this.text);
     if (!this.sig.includes(s)) return 0;
     this.form ??= shape(this.text);

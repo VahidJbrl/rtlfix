@@ -53,3 +53,20 @@ test('a selection deleted with one key leaves the rest of the typed text as it i
   n.feed(Buffer.from('\x7f', 'latin1'));
   assert.equal(n.text, 'چیزی دیگر');
 });
+
+test('a short line counts as known only when it was typed as a whole line', () => {
+  const t = fed('سلام API\rAPI چیه');
+  assert.equal(t.knows('API چیه'), 2);
+  assert.equal(t.knows('سلام API'), 2);
+  assert.equal(t.knows('API سلام'), null);
+  assert.equal(t.knows('چیه API'), null);
+  assert.equal(new Typed().knows('سلام'), 0);
+});
+
+test('half-spaces are found again where they were typed', () => {
+  const t = fed('این می\u200cشود و کتاب\u200cها');
+  assert.deepEqual(t.halves('میشود و'), [1]);
+  assert.deepEqual(t.halves('❯ این میشود و کتابها'), [7, 17]);
+  assert.equal(t.halves('چیز دیگر'), null);
+  assert.equal(fed('متن ساده').halves('متن'), null);
+});

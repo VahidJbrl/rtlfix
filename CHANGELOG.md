@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.5.1 (2026-12-27)
+
+On Windows, a line with `/btw`, another command or a word such as `ultrathink` keeps its order while you type it. On every system, what you type into a `/btw` side chat reads right to left.
+
+- Claude Code on Windows turns each line around itself. In the prompt it does so part by part: a command or word that it colors, and the text before and after it, are each turned on their own. rtlfix read such a line as one piece, so a line such as `/btw به من بگو چطور apple tree ها را بهتر کنیم` came out with its parts swapped, no space after `/btw` and the cursor in the wrong place as soon as it held an English word. rtlfix now turns each part back on its own. This holds for a command or a colored word anywhere in the text, on every line of a long prompt, while you move the cursor through it, for a prompt brought back with the up arrow, and while something else has the focus. Clicks, the arrow keys, and selecting, copying and deleting follow.
+- In the prompt, rtlfix also checks the order against the place of the cursor, the word at which the line was wrapped, and Claude Code's list of your earlier prompts (`~/.claude/history.jsonl`, which it only reads). A prompt from an earlier session now reads right when you bring it back.
+- In a side chat docked beside the chat, the text you typed was not laid out at all, on any system: its letters stood apart and ran from left to right. The field now reads like the prompt, with the cursor, the arrow keys and clicks in place. In a side chat above the prompt, the words you typed and the `⏎` sign came out in the wrong order on Windows.
+- The direction of a prompt that starts with a command is now that of the sentence after it. `/btw این API call` reads right to left from its first Persian letter on, in Claude Code, Qwen Code and Pi. The command counted as an English word before, so such a line could change sides while you typed. In Qwen Code, a command also stays apart from an English word after it, as in Claude Code since 1.4.33.
+- A Persian session name stays in its place in the line above the prompt. It was moved to the other end of that line.
+- On Windows, the line numbers and the `+` and `-` signs of a changed file stay in front of a Persian line, and the name of a tool stays in front of its text, as in `Agent(...)`. They came out at the end of the line.
+- On Windows, the lines of a Persian paragraph line up after you scroll through a conversation or resume one. Some of them could stand one column further left.
+- On Windows, a command with Persian text in it stays on the left when Claude Code asks whether to run it.
+- On Windows, half-spaces you type show in the prompt. Claude Code leaves them out of what it draws there.
+- On Windows, a short line such as `API چیه` keeps the order it was typed or saved in.
+- A Claude Code window started before a new version of rtlfix was installed keeps the version it started with. Restart it, for example with `claude --resume`, to use the new one.
+
 ## 1.5.0 (2026-12-27)
 
 rtlfix works with Pi: `rtlfix pi`, on Linux, macOS and Windows, in Pi's fullscreen and regular modes.

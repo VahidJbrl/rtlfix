@@ -1,5 +1,5 @@
 import {
-  bidiClass, isRtlLetter, needsLtrMark, resolveLevels, visualOrder, mirrorOf, paragraphLevel, bracketType, fromVisual, leansRtl,
+  bidiClass, isRtlLetter, needsLtrMark, resolveLevels, visualOrder, mirrorOf, paragraphLevel, bracketType, fromVisual, leansRtl, aloneEnding,
   L, R, AL, EN, ET, ES, AN, ON,
 } from './bidi.mjs';
 import { shapeCps, isArabic } from './shaping.mjs';
@@ -439,6 +439,8 @@ export class Relay {
     this.lore = visual ? new Lore(this) : null;
     this.bare = false;
     this.inside = false;
+    this.field = false;
+    this.side = null;
   }
 
   push(buf) {
@@ -482,7 +484,7 @@ export class Relay {
   }
 
   pick([y, x], clicks) {
-    if (!this.visual || clicks < 2 || !this._typingRows().has(y)) return null;
+    if (!this.visual || clicks < 2 || !this._typesIn(this._typingRows(), y, x)) return null;
     const row = this.scr[y];
     if (!row || !row.shown || !row.lmap || !row.lch || x < 0 || x >= this.cols) return null;
     if (clicks > 2) return [[y, -1], [y, this.cols]];
@@ -504,7 +506,7 @@ export class Relay {
     if (!this.visual || !this.sel) return '';
     const typing = this._typingRows();
     const [[y1, l1], [y2, l2]] = this._span();
-    if (!typing.has(y1) || !typing.has(y2)) return '';
+    if (!this._typesIn(typing, y1, l1) || !this._typesIn(typing, y2, l2)) return '';
     const c1 = this._column(this.scr[y1], l1);
     const c2 = this._column(this.scr[y2], l2);
     const sgr = (b, c, y, end) => `\x1b[<${b};${c + 1};${y + 1}${end}`;
@@ -571,7 +573,7 @@ export class Relay {
       if (!r || !r.shown || !r.vmap || x < 0 || x >= this.cols) return x;
       if (this.visual && r.lmap) {
         typing ??= this._typingRows();
-        if (typing.has(y)) return this._column(r, r.lmap[x]);
+        if (this._typesIn(typing, y, x)) return this._column(r, r.lmap[x]);
       }
       return r.vmap[x];
     };
@@ -662,14 +664,45 @@ export class Relay {
   }
 
   _typingRows() {
-    const rule = (r) => isRule(r, this.cols);
     const rows = new Set([this.y]);
-    let top = this.y - 1;
-    while (top >= 0 && this.y - top < 40 && !rule(this.scr[top])) top--;
-    let bot = this.y + 1;
-    while (bot < this.rows && bot - this.y < 40 && !rule(this.scr[bot])) bot++;
-    if (top >= 0 && bot < this.rows && rule(this.scr[top]) && rule(this.scr[bot])) for (let k = top + 1; k < bot; k++) rows.add(k);
+    for (const k of this._between(this.y) || []) rows.add(k);
+    if (this.visual) for (const k of this._findPrompt()) rows.add(k);
+    if (this.side) for (let k = this.side.top; k < this.side.end; k++) rows.add(k);
     return rows;
+  }
+
+  _typesIn(rows, y, x) {
+    if (!rows.has(y)) return false;
+    const { side } = this;
+    return !side || y < side.top || y >= side.end || (x >= side.from - 1 && x < side.to);
+  }
+
+  _ruled(k) {
+    return isRule(this.scr[k], this.cols) || Boolean(titleIn(this.scr[k].ch, this.cols));
+  }
+
+  _between(y) {
+    const rule = (k) => this._ruled(k);
+    let top = y - 1;
+    while (top >= 0 && y - top < 40 && !rule(top)) top--;
+    let bot = y + 1;
+    while (bot < this.rows && bot - y < 40 && !rule(bot)) bot++;
+    if (top < 0 || bot >= this.rows || !rule(top) || !rule(bot)) return null;
+    return Array.from({ length: bot - top - 1 }, (_, k) => top + 1 + k);
+  }
+
+  _findPrompt() {
+    if (this.pi) return [];
+    const here = this._between(this.y);
+    if (here && this._prompted(here)) return here;
+    let rules = 0;
+    for (let k = this.rows - 1; k > 1 && rules < 3; k--) {
+      if (!this._ruled(k) || this._ruled(k - 1)) continue;
+      rules++;
+      const rows = this._between(k - 1);
+      if (rows && ' !\u276f'.includes(this.scr[rows[0]].ch[0]) && this._prompted(rows)) return rows;
+    }
+    return [];
   }
 
   _rowAt(k) {
@@ -793,10 +826,7 @@ export class Relay {
   }
 
   _prompt() {
-    if (!this.box) {
-      const rows = this.pi ? new Set() : this._typingRows();
-      this.box = rows.size > 1 && this._prompted(rows) ? rows : new Set();
-    }
+    this.box ??= new Set(this.field ? this.scr.keys() : this._findPrompt());
     return this.box;
   }
 
@@ -815,10 +845,14 @@ export class Relay {
   }
 
   _prompted(rows) {
-    for (const k of [...rows].sort((a, b) => a - b)) {
+    const above = this.scr[rows[0] - 1].ch;
+    const title = titleIn(above, this.cols);
+    if (title && above[title[0] + 1] === MORE) return rows.every((k) => isSpace(this.scr[k].ch[0]) && isSpace(this.scr[k].ch[1]));
+    for (const k of rows) {
       const r = this.scr[k];
       if (this._info(r).kind === 'blank') continue;
-      return r.ch[0] !== '' && isMarker(r.ch[0].codePointAt(0)) && isSpace(r.ch[1]) && !chipBar(r.ch, r.at, this.cols, this.visual);
+      const x = r.ch.findIndex((c) => !isSpace(c));
+      return (x === 0 ? r.ch[0] !== '' && isMarker(r.ch[0].codePointAt(0)) : x < 3 && r.ch[x] === '>') && isSpace(r.ch[x + 1]) && !chipBar(r.ch, r.at, this.cols, this.visual);
     }
     return false;
   }
@@ -2027,9 +2061,7 @@ export class Relay {
       this.box = this.frames = null;
       const ty = this.ty;
       const open = this._open();
-      if (this.visual) {
-        for (let y = 0; y + 1 < this.rows; y++) if (scr[y].dep && scr[y].shown && scr[y + 1].dirty) scr[y].dirty = true;
-      }
+      if (this.visual) this._ripple();
       const views = this._openViews();
       for (let y = 0; y < this.rows; y++) {
         const row = scr[y];
@@ -2055,8 +2087,25 @@ export class Relay {
     return s;
   }
 
+  _ripple() {
+    let col = -1;
+    for (let y = this.rows - 2; y >= 0; y--) {
+      const [row, next] = [this.scr[y], this.scr[y + 1]];
+      if (!row.shown) {
+        col = -1;
+        continue;
+      }
+      if (row.dep && next.dirty) row.dirty = true;
+      if (col < 0 && next.dirty) col = startsAt(next, this.cols);
+      if (col >= 0 && row.x0 === col + 1 && row.vb === row.x0) row.dirty = true;
+      else col = -1;
+    }
+  }
+
   _mend(y, a, b) {
-    if (this.visual ? this._prompt().has(y) : !this.bare) return null;
+    if (!this.visual && !this.bare) return null;
+    const written = (text) => this.keys.halves(text) || (this.truth && this.truth.halves(text)) || [];
+    if (this.visual && this._prompt().has(y)) return written;
     const row = this.scr[y];
     let typed = y === this.y;
     if (typed) this.typing = row;
@@ -2067,9 +2116,9 @@ export class Relay {
       while (m < b && isSpace(row.ch[m])) m++;
       typed = asideAt(row.ch, m);
     }
+    if (typed) return this.visual ? written : null;
     const truth = this.truth;
-    if (!truth) return typed ? null : (text) => halfSpaces(text, this.words);
-    return (text) => truth.halves(text) || (typed ? [] : halfSpaces(text, truth.words));
+    return (text) => (truth && truth.halves(text)) || halfSpaces(text, truth ? truth.words : this.words);
   }
 
   refreshTruth() {
@@ -2096,11 +2145,13 @@ export class Relay {
       const x = this.scr[y].ch.lastIndexOf('\u2715');
       if (x > 3) views.push(...this._windowAt(y, x));
     }
+    this.side = views.find((view) => view.field) || null;
     try {
       for (const view of views) this._fillView(view);
       return views;
     } catch {
       this.views.clear();
+      this.side = null;
       return [];
     }
   }
@@ -2131,8 +2182,29 @@ export class Relay {
       let bare = true;
       for (let k = top; k < end && bare; k++) bare = !inner(k).some((c) => c.includes('\u200c'));
       views.push({ id: `${left}:${to}`, top, end, from: left + 2, to, shift: 1, paper: left + 1, bare, holds: (row) => row.ch.slice(to, right).every((c) => c === '' || isSpace(c) || isEdge(c) || isArrow(c)) });
+      views.push({ id: `${left}>`, top: end + 1, end: this._fieldEnd(end + 1, foot, left + 2, right), from: left + 2, to: right, shift: 1, paper: left + 1, bare: false, field: true, holds: () => true });
     }
     return views;
+  }
+
+  _fieldEnd(top, foot, from, to) {
+    const inkAt = (k) => {
+      const { ch, at } = this.scr[k];
+      let x = k === top ? from + 1 : from;
+      while (x < to && (ch[x] === '' || isSpace(ch[x]))) x++;
+      return x < to && !isBox(ch[x]) && (k === top || x === from + 2 || x === from + 3) ? at[x] : null;
+    };
+    const { ch, at } = this.scr[top];
+    const enter = ch.lastIndexOf(ENTER, to - 1);
+    const ink = inkAt(top);
+    let end = top + 1;
+    if (enter < from || !ink || sameInk(ink, at[enter])) return end;
+    while (end < foot) {
+      const next = inkAt(end);
+      if (!next || !sameInk(next, ink)) break;
+      end++;
+    }
+    return end;
   }
 
   _fillView(view) {
@@ -2146,11 +2218,13 @@ export class Relay {
       sub.inside = paper >= 0;
       this.views.set(id, sub);
     }
-    const all = sub.bare !== bare;
+    const all = sub.bare !== bare || sub.rows !== end - top;
     sub.bare = bare;
     sub.rows = end - top;
-    sub.y = -1;
-    sub.x = 0;
+    sub.field = Boolean(view.field);
+    const typing = sub.field && this.y >= top && this.y < end && this.x >= from && this.x < to;
+    sub.y = typing ? this.y - top : -1;
+    sub.x = typing ? this.x - from : 0;
     sub.main = sub.scr = [];
     for (let k = top; k < end; k++) {
       const row = this.scr[k];
@@ -2168,7 +2242,7 @@ export class Relay {
         own.ch[x] = ch;
         own.at[x] = at;
       }
-      if (fresh) own.dirty = true;
+      if (fresh || (sub.field && own.cmapX !== (sub.y === k - top ? sub.x : -1))) own.dirty = true;
       sub.scr.push(own);
     }
     for (const k of sub._relayout()) this.scr[top + k].stale = true;
@@ -2184,7 +2258,7 @@ export class Relay {
     this.memo = new Map();
     this.box = null;
     try {
-      if (this.visual) for (let y = 0; y + 1 < this.rows; y++) if (scr[y].dep && scr[y].shown && scr[y + 1].dirty) scr[y].dirty = true;
+      if (this.visual) this._ripple();
       for (let y = 0; y < this.rows; y++) {
         const row = scr[y];
         if (!row.dirty && this._want(y) === row.ctx && !this._railMoved(row, y)) continue;
@@ -2402,7 +2476,7 @@ export class Relay {
       if (!whole && !isColumnRule(row.ch[a - 1])) return [-1, false];
       if (whole) {
         const [m0, , b0] = leadOf(row.ch, row.at, 0, cols, true);
-        return m0 < cols ? [b0, b0 > m0 && !isEdge(row.ch[m0])] : [-1, false];
+        return m0 < cols && !isDash(row.ch[m0]) ? [b0, b0 > m0 && !isEdge(row.ch[m0])] : [-1, false];
       }
       let x = a;
       while (x < b && (row.ch[x] === '' || isSpace(row.ch[x]))) x++;
@@ -2441,6 +2515,22 @@ export class Relay {
       a,
       b,
     };
+  }
+
+  _slidFrom(y) {
+    const cols = this.cols;
+    const [, , vb] = leadOf(this.scr[y].ch, this.scr[y].at, 0, cols, true);
+    for (let k = y - 1, seen = 0; vb > 0 && k >= 0 && seen < 12; k--) {
+      const row = this.scr[k];
+      const [m0, , b0] = leadOf(row.ch, row.at, 0, cols, true);
+      if (m0 >= cols) continue;
+      if (isBox(row.ch[m0])) break;
+      seen++;
+      const text = row.shown && row.x0 >= 0 ? row.x0 : b0;
+      if (text === vb) break;
+      if (text === vb - 1 || (b0 > m0 && m0 === vb - 1)) return vb - 1;
+    }
+    return -1;
   }
 
   _grid(y, r0, r1) {
@@ -2538,10 +2628,80 @@ export class Relay {
     return { ch: nch, at: nat, org, turned: turnedAt(cells, c[level]) };
   }
 
+  _apart(row, y) {
+    const { ch, at } = row;
+    const cols = this.cols;
+    return this._table(row, y) || (titleIn(ch, cols) ? titleSource(ch, at, cols) : null) || this._typedApart(row, y) || textSource(ch, at, cols);
+  }
+
+  _typedApart(row, y) {
+    if (!this._prompt().has(y)) return null;
+    const { ch, at } = row;
+    const cols = this.cols;
+    const x0 = 2;
+    let x1 = cols;
+    while (x1 > x0 && isSpace(ch[x1 - 1])) x1--;
+    if (this.field && ch[x1 - 1] === ENTER) x1 -= isSpace(ch[x1 - 2]) ? 2 : 1;
+    const runs = inkRuns(ch, at, x0, x1);
+    if (!runs.some((r) => r.rtl)) return null;
+    const prev = row.seen === this.drawn ? row.prior : row.shown ? row.lch : null;
+    const before = prev && prev.length === cols ? prev : null;
+    const over = this._prompt().has(y - 1) ? this.scr[y - 1] : null;
+    const here = this.y === y;
+    const lits = [];
+    if (here) for (let x = x0; x < cols; x++) if (at[x].st.v) lits.push(x);
+    const lit = lits.length === 1 ? lits[0] : -1;
+    const cells = cellsOf(ch, at, x0, x1, cols);
+    const out = [];
+    let k = 0;
+    runs.forEach((run, i) => {
+      if (!run.rtl) return;
+      const part = { a: i ? runs[i - 1].b : x0, b: i + 1 < runs.length ? runs[i + 1].a : x1, prev: i - 1, last: i + 1 === runs.length };
+      while (k < cells.length && cells[k].x < part.a) out.push(cells[k++]);
+      const from = k;
+      while (k < cells.length && cells[k].x < part.b) k++;
+      const own = cells.slice(from, k);
+      const { read, lost } = readPart(own, part, {
+        lit,
+        caret: here ? this.x : -1,
+        hint: before ? hintIn(before, part.a, part.last ? cols : part.b) : null,
+        gap: (text) => this._gapAfter(wordBefore(ch, runs, i), text, before ? before.slice(part.a) : []),
+        fits: i || !over ? undefined : (word) => this._wrapped(over, word),
+        vote: sidesVote(ch, part.a, part.b),
+        lean: over && !i ? rowDir(over) : 1,
+        cols,
+      });
+      for (let n = lost - 1; n >= 0; n--) out.push({ ch: ' ', at: at[part.b + n], w: 1, x: part.b + n });
+      out.push(...read);
+    });
+    while (k < cells.length) out.push(cells[k++]);
+    const [nch, nat, org] = inOrder(ch, at, x0, out, out.map((_, i) => i), cols);
+    return { ch: nch, at: nat, org, x0 };
+  }
+
+  _wrapped(above, word) {
+    const ch = above.shown && above.lch ? above.lch : above.ch;
+    let end = this.cols;
+    while (end > 0 && isSpace(ch[end - 1])) end--;
+    return end + 1 + word.reduce((n, c) => n + c.w, 0) > this.cols - 2;
+  }
+
+  _gapAfter(word, cells, before) {
+    const first = firstWord(cells);
+    if (!first.length) return 1;
+    const next = first.map((c) => c.ch).join('');
+    const was = before.findIndex((c) => !isSpace(c));
+    if (was >= 0 && was < 4 && before.slice(was, was + first.length).join('') === next) return was;
+    if (TIGHT.has(first[0].ch)) return 0;
+    const typed = this.keys.text.replace(/\u200c/g, '');
+    for (const n of [1, 0, 2, 3]) if (typed.includes(word + ' '.repeat(n) + next)) return n;
+    return aloneEnding(cpsOf(first), 0) ? 0 : 1;
+  }
+
   _drawRtl(row, y, above) {
     const cols = this.cols;
     const bar = this.pi ? null : chipBar(row.ch, row.at, cols, this.visual);
-    const src = bar && this.visual ? chipSource(row.ch, row.at, cols, bar) : this.visual && this.scr[y] === row ? this._table(row, y) : null;
+    const src = bar && this.visual ? chipSource(row.ch, row.at, cols, bar) : this.visual && this.scr[y] === row ? this._apart(row, y) : null;
     const lay = src || row;
     const dch = lay.ch.slice();
     const dat = lay.at.slice();
@@ -2573,7 +2733,9 @@ export class Relay {
     const extra = this.pi && here ? this._piLook(row, y, edge ? cols - 1 : cols) : null;
     if (extra && extra.quote && extra.quote.from < 0) return this._loneBars(row, extra.quote, edge, dch, dat, maps, cursorX);
     const bars = extra && extra.quote ? extra.quote.bars : [];
-    if (bar) for (const c of bar) layoutSegment(row, c.a, c.b, false, dch, dat, maps, cursorX, null, null, cols, this.visual, this.markCells, src, this.drawn, false, 0, true);
+    const title = bar ? null : titleIn(lay.ch, cols);
+    if (title) layoutSegment(row, title[0], title[1], false, dch, dat, maps, cursorX, null, null, cols, this.visual, this.markCells, src, this.drawn);
+    else if (bar) for (const c of bar) layoutSegment(row, c.a, c.b, false, dch, dat, maps, cursorX, null, null, cols, this.visual, this.markCells, src, this.drawn, false, 0, true);
     else for (const [from, to] of roomsBeside(row.rooms, cols)) for (let x = from, a = from; x <= to; x++) {
       if (x < to && (!isColumnRule(lay.ch[x]) || bars.includes(x)) && !(edge && x === cols - 1) && !(here && !this.pi && isRail(lay.ch[x]) && this._scrollbar(y, x))) continue;
       if (x > a) {
@@ -2586,9 +2748,14 @@ export class Relay {
         const inner = this.visual && !src && !whole && a > 0 && here && (wall < cols ? this._boxed(y, a - 1, wall + 1) : a === 1);
         const bar = walled && (wall === cols || (edge && wall === cols - 1));
         const para = this.visual && !src && (whole || bar) && here ? this._paragraph(y, a, x, whole) : null;
-        layoutSegment(row, a, x, whole, dch, dat, maps, cursorX, whole ? above : cell, whole ? below : null, whole && x < cols - 1 ? x : cols, this.visual, this.markCells, src, this.drawn, inner, whole ? row.ctx : 0, false, whole ? keep : -1, para, here ? this._mend(y, a, x) : null, extra);
+        layoutSegment(row, a, x, whole, dch, dat, maps, cursorX, whole ? above : cell, whole ? below : null, whole && x < cols - 1 ? x : cols, this.visual, this.markCells, src, this.drawn, inner, whole ? row.ctx : 0, false, whole ? keep : -1, para, here ? this._mend(y, a, x) : null, extra, whole && this.visual && !src && here ? this._slidFrom(y) : -1);
       }
       a = x + 1;
+    }
+    if (src && src.x0 >= 0) {
+      row.x0 = src.x0;
+      row.vb = src.x0;
+      while (row.vb < cols - 1 && isSpace(row.ch[row.vb])) row.vb++;
     }
     if (edge) {
       dch[cols - 1] = lay.ch[cols - 1];
@@ -2683,7 +2850,9 @@ function readsRtl(ch) {
 
 const C1_INTRO = new Set([0x9b, 0x9d, 0x90, 0x98, 0x9e, 0x9f]);
 
-function isRule(row, cols, mark = '\u2500') {
+const RULE = '\u2500';
+
+function isRule(row, cols, mark = RULE) {
   if (!row) return false;
   let n = 0;
   for (const c of row.ch) {
@@ -2691,6 +2860,18 @@ function isRule(row, cols, mark = '\u2500') {
     else if (c !== ' ' && c !== '') return false;
   }
   return 2 * n > cols;
+}
+
+function titleIn(ch, cols) {
+  let from = 0;
+  while (from < cols && isSpace(ch[from])) from++;
+  let to = cols;
+  while (to > from && isSpace(ch[to - 1])) to--;
+  let a = from;
+  while (a < to && ch[a] === RULE) a++;
+  let b = to;
+  while (b > a && ch[b - 1] === RULE) b--;
+  return a > from && b < to && a < b && 2 * (a - from + to - b) > cols && isSpace(ch[a]) && isSpace(ch[b - 1]) ? [a, b] : null;
 }
 
 function rowHasRtl(row) {
@@ -2929,13 +3110,14 @@ class Lore {
   }
 
   get version() {
-    return this.relay.truth ? this.relay.truth.version : 0;
+    return `${this.relay.truth ? this.relay.truth.version : 0}.${this.relay.keys.version}`;
   }
 
   knows(text) {
-    const truth = this.relay.truth;
-    const saved = truth ? truth.knows(text) : 0;
-    const typed = this.relay.keys.knows(text);
+    const { truth, keys } = this.relay;
+    const typed = keys.knows(text);
+    if (!truth) return typed;
+    const saved = truth.knows(text);
     return typed ? Math.max(saved || 0, typed) : saved;
   }
 }
@@ -3022,14 +3204,17 @@ function leadOf(ch, at, a, b, loose = false, fill = null, quote = null) {
 
 const BACK = 0x2190;
 const PROMPT = '\u276f';
+const ENTER = '\u23ce';
+const MORE = '\u2191';
 const COMMAND = /^\/[A-Za-z][\w:-]*$/;
 
+const isPrompt = (ch) => ch === PROMPT || ch === '>';
 const asideAt = (ch, x) => ch.slice(x, x + 5).join('') === '/btw ';
 const echoed = (ch, m0) => (ch[m0] === PROMPT ? isSpace(ch[m0 + 1]) : asideAt(ch, m0));
 
 function commandAt(ch, m0, b) {
   let x = m0;
-  if (ch[m0] === PROMPT) {
+  if (isPrompt(ch[m0])) {
     x++;
     if (!isSpace(ch[x])) return [-1, -1];
     while (x < b && isSpace(ch[x])) x++;
@@ -3076,9 +3261,11 @@ function highlightOf(ch, at, a, b) {
   return at[x];
 }
 
+const isDash = (ch) => isBox(ch) && !isJunction(ch);
+
 function startsAt(row, cols) {
   const [m0, , b0] = leadOf(row.ch, row.at, 0, cols, true);
-  return m0 < cols && b0 === m0 ? m0 : -1;
+  return m0 < cols && b0 === m0 && !isDash(row.ch[m0]) ? m0 : -1;
 }
 
 function markAt(row, cols) {
@@ -3086,8 +3273,9 @@ function markAt(row, cols) {
   return m0 < cols && b0 > m0 ? m0 : -1;
 }
 
-function wrapped(para, vb, v1) {
-  return Boolean(para) && !para.edited && para.last === vb && para.low >= vb && v1 < para.top && wraps(para, v1);
+function wrapped(para, vb, v1, cols) {
+  if (!para || para.edited || para.last !== vb || para.low < vb) return false;
+  return [para.top, cols].some((edge) => v1 < edge && wraps(para, v1, edge));
 }
 
 function opensLtr(para) {
@@ -3095,7 +3283,7 @@ function opensLtr(para) {
   return first === 0;
 }
 
-function wraps(para, v1) {
+function wraps(para, v1, edge = para.top) {
   const ch = para.next.ch;
   let a = para.a;
   while (a < para.b && (ch[a] === '' || isSpace(ch[a]))) a++;
@@ -3105,7 +3293,7 @@ function wraps(para, v1) {
   while (l < b && !isSpace(ch[l])) l++;
   let r = b;
   while (r > l && !isSpace(ch[r - 1])) r--;
-  return a < b && v1 + 1 + Math.min(l - a, b - r || l - a) > para.top;
+  return a < b && v1 + 1 + Math.min(l - a, b - r || l - a) > edge;
 }
 
 function continues(row, x0, cols) {
@@ -3140,6 +3328,12 @@ function stopVote(ch, a, b) {
     if (c === R || c === AL) return RTL_STOPS.has(ch[k].codePointAt(0)) ? -1 : 0;
   }
   return 0;
+}
+
+function sidesVote(ch, a, b) {
+  while (a < b && isSpace(ch[a])) a++;
+  while (b > a && isSpace(ch[b - 1])) b--;
+  return a < b ? edgeVote(ch, a, 1) + edgeVote(ch, b - 1, -1) + stopVote(ch, a, b) : 0;
 }
 
 const dotLead = (ch, m0, j) => LEADS.has(ch[j - 1]) && (j - 1 === m0 || isSpace(ch[j - 2]));
@@ -3247,6 +3441,46 @@ function inOrder(ch, at, b0, cells, order, cols) {
 }
 
 const sameLook = (p, q) => p.st.fg === q.st.fg && p.st.bg === q.st.bg && !p.st.b === !q.st.b && !p.st.v === !q.st.v;
+const sameInk = (p, q) => p.st.fg === q.st.fg && !p.st.b === !q.st.b && !p.st.d === !q.st.d;
+
+function inkRuns(ch, at, x0, x1) {
+  const runs = [];
+  let run = null;
+  for (let x = x0; x < x1; x++) {
+    if (ch[x] === '') {
+      if (run) run.b = x + 1;
+      continue;
+    }
+    if (isSpace(ch[x])) continue;
+    if (!run || !sameInk(run.at, at[x])) runs.push(run = { a: x, b: x, at: at[x], rtl: false });
+    run.b = x + 1;
+    if (isRtlText(ch[x].codePointAt(0))) run.rtl = true;
+  }
+  return runs;
+}
+
+function hintIn(before, a, b) {
+  const h = [];
+  for (let x = a; x < b; x++) if (before[x] !== '' && (h.length || !isSpace(before[x]))) h.push(before[x].codePointAt(0));
+  while (h.length && isSpace(String.fromCodePoint(h[h.length - 1]))) h.pop();
+  return h.length ? h : null;
+}
+
+function wordBefore(ch, runs, i) {
+  if (i < 1) return '';
+  let k = i - 1;
+  while (k > 0 && !runs[k - 1].rtl && runs[k - 1].b === runs[k].a) k--;
+  return ch.slice(runs[k].a, runs[i - 1].b).join('').split(/\s+/).pop();
+}
+
+function blankEnds(cells, lit) {
+  const blank = (c) => isSpace(c.ch) && c.x !== lit;
+  let left = 0;
+  while (left < cells.length && blank(cells[left])) left++;
+  let right = 0;
+  while (right < cells.length - left && blank(cells[cells.length - 1 - right])) right++;
+  return [left, right];
+}
 
 function labelBoxes(ch, at, x0, x1) {
   const boxes = [];
@@ -3286,6 +3520,106 @@ function boxOrder(ch, at, boxes, x0, x1, cols) {
   return { cells, order };
 }
 
+const TIGHT = new Set(['\u060c', '\u061b', '\u061f', '.', ',', ':', ';', '!', '?', ')', ']', '}', '\u00bb', '\u201d', '\u2026']);
+
+function readPart(cells, part, { lit = -1, caret = -1, hint = null, gap = () => 0, fits = () => true, vote = 0, lean = 1, cols }) {
+  const cps = cpsOf(cells);
+  const c = [undo(cps, 0, hint), undo(cps, 1, hint)];
+  const order = c.map((r) => visualOrder(r.levels));
+  const place = (p, lost) => {
+    let x = part.a + lost;
+    for (const k of order[p]) {
+      if (cells[k].x === lit) return x;
+      x += cells[k].w;
+    }
+    const past = lit - part.b;
+    return past < lost ? part.a + lost - 1 - past : p ? -1 : lit;
+  };
+  const room = part.last && part.prev >= 0 ? [1, 0, 2, 3].filter((n) => part.b + n <= cols) : [0];
+  const told = caret >= 0 && lit >= part.a && (lit < part.b || part.last);
+  const at = told ? [place(0, 0) === caret, room.filter((n) => place(1, n) === caret)] : null;
+  const [left, right] = blankEnds(cells, lit);
+  const after = part.prev >= 0;
+  const odd = [
+    (after !== left > 0 ? 1 : 0) + (part.last || right > 0 ? 0 : 1),
+    part.last ? (after && left > 0 ? 1 : 0) : (after !== right > 0 ? 1 : 0) + (left > 0 ? 0 : 1),
+  ];
+  const reads = order.map((list) => list.map((k) => cells[k]));
+  const wraps = reads.map((read) => fits(firstWord(read)));
+  const [a, b] = c;
+  let p;
+  if (a.ok !== b.ok) p = b.ok ? 1 : 0;
+  else if (at && at[0] !== at[1].length > 0) p = at[0] ? 0 : 1;
+  else if (a.known !== b.known) p = a.known > b.known ? 0 : 1;
+  else if (odd[0] !== odd[1]) p = odd[0] < odd[1] ? 0 : 1;
+  else if (a.full !== b.full) p = a.full ? 0 : 1;
+  else if (wraps[0] !== wraps[1]) p = wraps[0] ? 0 : 1;
+  else if (a.pen !== b.pen) p = a.pen < b.pen ? 0 : 1;
+  else if (vote) p = vote > 0 ? 1 : 0;
+  else p = lean;
+  if (p === 0 || room.length < 2) return { read: reads[p], lost: 0 };
+  return { read: reads[p], lost: Math.min(at && at[1].length ? at[1][0] : gap(reads[p]), cols - part.b) };
+}
+
+function firstWord(cells) {
+  const from = cells.findIndex((c) => !isSpace(c.ch));
+  if (from < 0) return [];
+  let to = from;
+  while (to < cells.length && !isSpace(cells[to].ch)) to++;
+  return cells.slice(from, to);
+}
+
+function titleSource(ch, at, cols) {
+  const cells = cellsOf(ch, at, 0, cols, cols);
+  const cps = cpsOf(cells);
+  const [a, b] = [undo(cps, 0), undo(cps, 1)];
+  const [from, to] = titleIn(ch, cols);
+  const turned = a.ok !== b.ok ? b.ok : from < cols - to;
+  const [nch, nat, org] = toLogical(ch, at, 0, cells, (turned ? b : a).levels, cols);
+  return { ch: nch, at: nat, org };
+}
+
+const isSign = (ch) => ch === '+' || ch === '-';
+
+function gutterEnd(ch, at, cols) {
+  let x = 0;
+  while (x < cols && isSpace(ch[x])) x++;
+  if (x >= cols) return -1;
+  const { st } = at[x];
+  if (st.bg && isSign(ch[x]) && x > 0) return x + 1;
+  let d = x;
+  while (d < cols && d - x < 7 && ch[d] !== '' && isDigit(ch[d].codePointAt(0))) d++;
+  if (d === x || d >= cols || !isSpace(ch[d])) return -1;
+  if (st.bg) return isSign(ch[d + 1]) && sameInk(at[d + 1], at[x]) ? d + 2 : -1;
+  return st.d ? d : -1;
+}
+
+function argsAt(ch, at, cols) {
+  const [m0, , b0] = leadOf(ch, at, 0, cols, true);
+  if (b0 > m0 ? !BULLETS.has(ch[m0]) : m0 !== 2) return -1;
+  let x = b0;
+  while (x < cols && at[x].st.b && ch[x] >= '!' && ch[x] <= '~') x++;
+  if (x === b0 || x >= cols || at[x].st.b) return -1;
+  return ch[x] === ')' || (ch[x] === '(' && strongEnds(ch, x, cols)[0] === 0) ? x : -1;
+}
+
+function textSource(ch, at, cols) {
+  const gutter = gutterEnd(ch, at, cols);
+  let from = gutter > 0 ? gutter : argsAt(ch, at, cols);
+  if (from < 0) return null;
+  const padded = gutter > 0 && Boolean(at[gutter - 1].st.bg);
+  let end = cols;
+  while (end > 0 && isSpace(ch[end - 1]) && !(padded && at[end - 1].st.bg)) end--;
+  let text = from;
+  while (text < end && isSpace(ch[text])) text++;
+  if (text >= end || (gutter > 0 && sameInk(at[text], at[gutter - 1])) || !hasRtlText(ch, text, end)) return null;
+  if (!padded) from = text;
+  const cells = cellsOf(ch, at, from, end, cols);
+  const read = undoLine(cpsOf(cells), () => (gutter < 0 ? ch[from] === ')' : padded && text > from) ? 1 : 0);
+  const [nch, nat, org] = toLogical(ch, at, from, cells, read.levels, cols);
+  return { ch: nch, at: nat, org };
+}
+
 function turnedAt(cells, { levels, turns }) {
   const at = new Set();
   if (!turns.length) return at;
@@ -3307,7 +3641,7 @@ function brokenAfter(units, mend) {
   return new Set(mend(text).map((i) => of[i]));
 }
 
-function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, cols, visual = false, markCells = false, src = null, epoch = -2, inner = false, ctx = 0, tight = false, keep = -1, para = null, mend = null, extra = null) {
+function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, cols, visual = false, markCells = false, src = null, epoch = -2, inner = false, ctx = 0, tight = false, keep = -1, para = null, mend = null, extra = null, slid = -1) {
   const { cmap, vmap, lmap, lch } = maps;
   const look = whole ? extra : null;
   let ch = src ? src.ch : row.ch;
@@ -3328,9 +3662,12 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
     while (v1 > vb && isSpace(ch[v1 - 1])) v1--;
     let x0 = vb;
     let near = false;
+    const up = whole && above && above.shown && above.x0 >= 0 && vb >= above.x0 ? above.x0 : -1;
     if (whole && vb > v0) x0 = vj + (ch[vj - 1] === '\u23bf' ? 2 : 1);
     else if (whole && keep >= 0 && keep < vb && row.vb === vb) x0 = keep;
-    else if (whole && above && above.shown && above.x0 >= 0 && vb >= above.x0) x0 = above.x0;
+    else if (up >= 0 && up < vb) x0 = up;
+    else if (whole && vb > 0 && ((para && para.low === vb - 1) || slid === vb - 1)) x0 = vb - 1;
+    else if (up >= 0) x0 = up;
     else if (whole && vb > 0 && below && (startsAt(below, cols) === vb - 1 || markAt(below, cols) === vb - 1)) { x0 = vb - 1; near = true; }
     else if (inner && v0 > a + 1 && isSpace(ch[a])) x0 = a + 1;
     let extra = vb > x0;
@@ -3387,7 +3724,7 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
           if (p0 !== p1 && Math.max(p0, p1) > 2) return p0 > p1 ? 0 : 1;
         }
         if (whole && echoed(ch, v0) && opensCommand(cells, c[0].levels, cursorX < 0)) return 0;
-        if (first === 0 && last === 1 && wrapped(para, vb, v1)) return 0;
+        if (first === 0 && last === 1 && wrapped(para, vb, v1, whole ? cols : 0)) return 0;
         if (first === 0 && vb > v0 && dotLead(ch, v0, vj)) return 0;
         if (first === 0 && last === 1 && vb > v0 && joinerFirst(cells, c[1].levels)) return 0;
         if (whole && above && above.shown && above.soft && first === 0 && last === 1) return 1;
@@ -3468,6 +3805,12 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
     for (let x = text; x < b1; x++) if (ch[x] !== '') for (const c of ch[x]) rest.push(c.codePointAt(0));
     if (paragraphLevel(rest) === 1) pl = 1;
   }
+  let [told, said] = whole ? commandAt(ch, m0, b1) : [-1, -1];
+  if (look && look.told && told < 0) {
+    said = commandEnd(ch, m0, b1);
+    if (said > 0) told = m0;
+  }
+  if (pl === 0 && !fixed && said > 0 && readsRtl(ch.slice(said, b1))) pl = 1;
   if (pl === 0 && !fixed && above && above.dir === 1 && (!whole || (above.shown && above.b0 === b0))) pl = 1;
   if (pl === 0 && !fixed && leansRtl(probe)) pl = 1;
   if (pl === 0 && !fixed && ctx) pl = 1;
@@ -3491,11 +3834,7 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
   const bidiCps = [];
   const bidiAt = [];
   const marked = pl === 1 && b0 > m0 ? j : -1;
-  let [told, said] = pl === 1 && whole ? commandAt(ch, m0, b1) : [-1, -1];
-  if (look && look.told && pl === 1 && told < 0) {
-    said = commandEnd(ch, m0, b1);
-    if (said > 0) told = m0;
-  }
+  if (pl === 0) told = said = -1;
   const gaps = look ? gapsIn(ch, b0, b1, look.gap) : null;
   const name = look && look.name >= 0 && readsRtl(ch.slice(look.name, b1)) ? look.name : -1;
   for (const u of units) {

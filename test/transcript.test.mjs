@@ -266,3 +266,39 @@ test('the half-spaces of a saved text are known for any line of it, and unknown 
     s.done();
   }
 });
+
+test('a prompt from an earlier session is known from the list of prompts, also one sent a moment ago', () => {
+  const s = setup();
+  try {
+    const list = join(s.cfg, 'history.jsonl');
+    writeFileSync(list, line({ display: `Atlas برای این باغ خوب است و می${String.fromCodePoint(0x200c)}ماند`, pastedContents: {}, timestamp: 1, project: '/other' }));
+    let now = Date.now();
+    const t = new Transcript({ cwd: s.cwd, env: s.env, since: now, clock: () => now });
+    assert.equal(t.refresh(), true);
+    assert.equal(t.knows('Atlas برای این باغ خوب است'), 2);
+    assert.equal(t.knows('برای این باغ خوب است Atlas'), 0);
+    assert.deepEqual(t.halves('خوب است و میماند'), [11]);
+    appendFileSync(list, line({ display: 'سؤال تازه دربارهٔ Atlas و باغ', pastedContents: {}, timestamp: 2, project: '/other' }));
+    now += 3000;
+    assert.equal(t.refresh(), true);
+    assert.equal(t.knows('تازه دربارهٔ Atlas و باغ'), 2);
+  } finally {
+    s.done();
+  }
+});
+
+test('a short line is known in the order it was saved in, and only as a whole line', () => {
+  const s = setup();
+  try {
+    writeFileSync(join(s.dir, 'a.jsonl'), answer('پاسخ:\n\n- API چیه\n- **سیب** A4\n1. فقط فارسی') + line({ type: 'user', message: { role: 'user', content: 'سلام X1' } }));
+    const t = new Transcript({ cwd: s.cwd, env: s.env, since: Date.now() - 5000 });
+    assert.equal(t.refresh(), true);
+    assert.equal(t.knows('API چیه'), 2);
+    assert.equal(t.knows('سیب A4'), 2);
+    assert.equal(t.knows('سلام X1'), 2);
+    assert.equal(t.knows('چیه API'), null);
+    assert.equal(t.knows('X1 سلام'), null);
+  } finally {
+    s.done();
+  }
+});

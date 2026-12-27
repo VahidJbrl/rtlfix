@@ -31,9 +31,21 @@ export function shape(text) {
     .toLowerCase();
 }
 
+const MIXED = /[A-Za-z0-9]/;
+const LINE_HEAD = /^\s*(?:(?:[-*+>\u2022]|\d{1,3}[.)]|#{1,6})\s+)*/;
+
+function shortLines(text) {
+  const out = [];
+  for (const line of text.split('\n')) {
+    const body = line.replace(LINE_HEAD, '');
+    if (body.length > 1 && body.length < 40 && MIXED.test(body) && RTL.test(body) && signature(body).length < SHORTEST) out.push(shape(body));
+  }
+  return out;
+}
+
 const COUNTED = /[\p{L}\p{N}]/u;
 
-function breaks(text) {
+export function breaks(text) {
   const parts = String(text).replace(/\]\([^)\s]*\)/g, ']').replace(/[^\p{L}\p{N}\u200c]+/gu, '').toLowerCase().split(/\u200c+/);
   return parts.map((part, k) => (part && k < parts.length - 1 ? `${'0'.repeat(part.length - 1)}1` : '0'.repeat(part.length))).join('');
 }
@@ -52,6 +64,7 @@ export function textsOf(entry, cap = Infinity) {
   const out = [];
   if (!entry || typeof entry !== 'object') return out;
   if (typeof entry.summary === 'string') out.push(entry.summary);
+  if (typeof entry.display === 'string') out.push(entry.display);
   if (entry.pluginRow && entry.pluginRow.data) collect(entry.pluginRow.data.value, out);
   const content = entry.message && entry.message.content;
   if (typeof content === 'string') {
@@ -159,6 +172,12 @@ export class Transcript {
     this.grams = new Grams();
     this.words = new WordBook();
     this.split = new Map();
+    this.short = new Set();
+  }
+
+  _short(text) {
+    if (this.short.size > MEMO) this.short.clear();
+    for (const line of shortLines(text)) this.short.add(line);
   }
 
   _ids() {
@@ -193,6 +212,7 @@ export class Transcript {
     const now = this.clock();
     if (now - this.scanned < SCAN) return;
     this.scanned = now;
+    this._track(join(this.home, 'history.jsonl'));
     const ids = this._ids();
     for (const id of ids) this._track(join(this.dir, `${id}.jsonl`));
     if (ids.length) return;
@@ -261,12 +281,13 @@ export class Transcript {
       for (const text of textsOf(entry)) {
         if (!RTL.test(text)) continue;
         const s = signature(text);
+        this._short(text);
+        added = true;
         if (s.length < SHORTEST) continue;
         f.sig += `\n${s}`;
         f.mask += `\n${this._mask(entry, text, s)}`;
         f.form += `\n${shape(text)}`;
         this.grams.add(s);
-        added = true;
       }
     }
     const old = surplus(f.sig);
@@ -326,7 +347,9 @@ export class Transcript {
         if (!RTL.test(text)) continue;
         const s = signature(text);
         const h = hashOf(s);
-        if (s.length < SHORTEST || f.seen.has(h)) continue;
+        if (f.seen.has(h)) continue;
+        this._short(text);
+        if (s.length < SHORTEST) continue;
         f.seen.add(h);
         f.hsig += `\n${s}`;
         f.hmask += `\n${this._mask(entry, text, s)}`;
@@ -368,7 +391,7 @@ export class Transcript {
 
   knows(text) {
     const s = signature(text);
-    if (s.length < SHORTEST) return null;
+    if (s.length < SHORTEST) return this.short.has(shape(text)) ? 2 : null;
     const form = shape(text);
     const key = `${s}\n${form}`;
     let found = this.memo.get(key);
@@ -402,17 +425,20 @@ export class Transcript {
 
   halves(text) {
     const s = signature(text);
-    const found = s.length < SHORTEST ? null : this._written(s);
-    if (found === null) return null;
-    const out = [];
-    let n = 0;
-    let i = 0;
-    for (const c of text) {
-      i += c.length;
-      if (!COUNTED.test(c)) continue;
-      n += c.toLowerCase().length;
-      if (found[n - 1] === '1') out.push(i - 1);
-    }
-    return n === s.length ? out : null;
+    return placeHalves(text, s, s.length < SHORTEST ? null : this._written(s));
   }
+}
+
+export function placeHalves(text, s, found) {
+  if (found === null) return null;
+  const out = [];
+  let n = 0;
+  let i = 0;
+  for (const c of text) {
+    i += c.length;
+    if (!COUNTED.test(c)) continue;
+    n += c.toLowerCase().length;
+    if (found[n - 1] === '1') out.push(i - 1);
+  }
+  return n === s.length ? out : null;
 }

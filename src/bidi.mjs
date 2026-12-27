@@ -573,7 +573,7 @@ const HOUR = '\u0633\u0627\u0639\u062a';
 const ENDINGS = words('\u0647\u0627 \u0647\u0627\u06cc \u0647\u0627\u06cc\u06cc \u0647\u0627\u06cc\u0645 \u0647\u0627\u06cc\u062a \u0647\u0627\u06cc\u0634 ' +
   '\u0647\u0627\u06cc\u0645\u0627\u0646 \u0647\u0627\u06cc\u062a\u0627\u0646 \u0647\u0627\u06cc\u0634\u0627\u0646');
 
-function aloneEnding(cps, i) {
+export function aloneEnding(cps, i) {
   const prev = i > 0 ? cps[i - 1] : -1;
   if (cps[i] !== 0x647 || scriptOf(prev) >= 0 || isDigitCp(prev)) return false;
   let j = i;
