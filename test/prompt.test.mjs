@@ -328,7 +328,7 @@ test('Claude Code on Windows: a short mixed line keeps the order it was typed in
 });
 
 test('Claude Code on Windows: numbers beside an English word keep the place they were typed in', () => {
-  const typed = 'اگر یک 4090 used بگیرم خوب است؟ برای /btw این';
+  const typed = 'در باغ یک 250 small دیدم خوب است؟ برای /btw این';
   const [linux, windows] = pair(80, 6);
   windows.key(typed);
   for (const w of [linux, windows]) w.prompt(typed);
