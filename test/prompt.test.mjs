@@ -268,51 +268,146 @@ test('Claude Code on Windows: a command shown between dashed lines stays on the 
   assert.deepEqual(new Window(60, 4, { visual: true }).push(body(shown)).rows, linux.rows);
 });
 
+const TALL = 6;
+
+const fieldOf = (typed, caret, wide, v) => {
+  let from = 0;
+  const lines = typed.split('\n').flatMap((part) => {
+    const at = from;
+    from += part.length + 1;
+    return linesOf(part, wide).map(([a, b]) => [at + a, at + b]);
+  });
+  let at = [0, 0];
+  let most = 0;
+  const rows = lines.map(([a, b], k) => {
+    const here = caret >= a && caret <= b && !(k + 1 < lines.length && lines[k + 1][0] <= caret);
+    if (here) at = [k, caret - a];
+    const text = here ? typed.slice(a, b) + (caret === b ? ' ' : '') : typed.slice(a, b).trimEnd();
+    most = Math.max(most, text.length);
+    return v(text);
+  });
+  return { rows: rows.map((r, k) => (k ? `  ${r}` : `\u276f ${r.padEnd(most)} ${ESC}[38;5;248m\u23ce${ESC}[39m`)), at };
+};
+
 const besideChat = ({ typed, caret = typed.length, docked, visual }) => {
   const [cols, left] = docked ? [90, 44] : [60, 0];
   const right = docked ? cols : cols - 1;
   const inner = right - left - 1;
   const at = (y, x) => cup(y, x + 1);
-  const wide = inner - 6;
-  const lines = linesOf(typed, wide);
   const v = (s) => (visual ? shown(s) : s);
-  const wall = docked ? '' : '\u2502';
-  const rows = [`\u276f ${v('سوال')}`, '', `\u25cf ${v('جواب')}`, '\u2500'.repeat(inner - 2)];
-  let cursor = '';
-  lines.forEach(([a, b], k) => {
-    const here = caret >= a && caret <= b;
-    const body = v(typed.slice(a, b) + (here && caret === b ? ' ' : ''));
-    if (here) cursor = at(rows.length + 2, left + 4 + caret - a);
-    rows.push(`${k ? '  ' : '\u276f '}${body}${k ? '' : ` ${ESC}[38;5;248m\u23ce${ESC}[39m`}`);
-  });
+  const field = fieldOf(typed, caret, inner - (docked ? 7 : 8), v);
+  const rows = [`\u276f ${v('سوال')}`, '', `\u25cf ${v('جواب')}`, ...Array(TALL - field.rows.length).fill(''), '\u2500'.repeat(inner - 2)];
+  const top = rows.length;
+  rows.push(...field.rows);
   if (docked) rows.push('\u2500'.repeat(inner - 2));
   rows.push(`  ${ESC}[38;5;248mesc to go back${ESC}[39m`);
   const out = [docked ? `${at(1, left)}\u2502${at(1, right - 2)}\u2715` : `${at(1, left)}\u256d${'\u2500'.repeat(inner - 2)}\u2715\u2500\u256e`];
-  rows.forEach((r, k) => out.push(`${at(k + 2, left)}\u2502 ${r}${wall ? at(k + 2, right) + wall : ''}`));
+  rows.forEach((r, k) => out.push(`${at(k + 2, left)}\u2502${ESC}[K ${r}${docked ? '' : `${at(k + 2, right)}\u2502`}`));
   if (!docked) out.push(`${at(rows.length + 2, left)}\u2570${'\u2500'.repeat(inner)}\u256f`);
-  return { bytes: frame(out.join('') + cursor), cols, height: rows.length + 4, field: 5, left, right };
+  const cursor = at(top + 2 + field.at[0], left + 4 + field.at[1]);
+  return { bytes: frame(out.join('') + cursor), cols, height: rows.length + 4, field: top + 1, lines: field.rows.length, left, right };
 };
 
-test('what is typed into a side chat reads right to left, beside the chat or above the prompt', () => {
-  for (const docked of [false, true]) {
-    for (const typed of ['سلام API برای apple tree', 'سلام', 'این متن بلندتر باید به خط دوم برسد تا orange tree را ببینیم']) {
-      const views = [false, true].map((visual) => {
-        const { bytes, cols, height, ...place } = besideChat({ typed, docked, visual });
-        const window = new Window(cols, height, { visual });
-        if (visual) window.key(typed);
-        window.push(bytes);
-        return { window, ...place };
-      });
-      const [{ window: linux, field, left, right }, { window: windows }] = views;
-      same(linux, windows, `${typed} docked ${docked}`);
+const besidePair = (docked) => {
+  const windows = [false, true].map((visual) => {
+    const { cols, height } = besideChat({ typed: '', docked, visual });
+    return new Window(cols, height, { visual });
+  });
+  const show = (typed, caret = typed.length) => {
+    const views = windows.map((w) => {
+      const { bytes, ...place } = besideChat({ typed, caret, docked, visual: w.visual });
+      w.push(bytes);
+      return place;
+    });
+    same(...windows, `${JSON.stringify(typed)} at ${caret}, docked ${docked}`);
+    return views[0];
+  };
+  const type = (s) => { for (const w of windows) w.key(s === '\n' ? `${ESC}[13;2u` : s); };
+  return { linux: windows[0], windows: windows[1], show, type };
+};
+
+const BESIDE = [
+  'این باغ orange tree هم دارد. کی میوه می دهد؟ ',
+  'این متن بلندتر باید به خط دوم برسد تا orange tree را آنجا هم خوب ببینیم و تمام ',
+  'خط اول apple \n\nبعد از خط خالی green apple ها ',
+  'سطر کوتاه\nسطر دوم که از سطر اول بلندتر است orange tree',
+  'API را ببین ',
+  '/model برای apple tree چیست؟ ',
+  'باغ  \u2192 apple tree  \u2192 سیب ',
+  'see C:\\docs\\باغستان1402',
+];
+
+test('what is typed into a side chat reads right to left at every letter, and its enter sign stays after the last one', () => {
+  for (const docked of [false, true]) for (const typed of BESIDE) {
+    const { linux, windows, show, type } = besidePair(docked);
+    for (let k = 1; k <= typed.length; k++) {
+      type(typed[k - 1]);
+      const { field, lines, left, right } = show(typed.slice(0, k));
+      if (lines > 1 || !/^[\u0600-\u06ff]/.test(typed)) continue;
       const row = linux.rows[field].slice(left + 1, right).trimEnd();
-      assert.ok(row.endsWith(`${joined(typed.split(' ')[0])} \u276e`), row);
+      const sign = row.length - 2 - k - 3;
       assert.equal(row.length, right - left - 2);
-      assert.equal(linux.key(`${ESC}[D`), `${ESC}[C`);
-      const x = linux.rows[field].lastIndexOf(joined(typed.split(' ')[0])) + joined(typed.split(' ')[0]).length;
-      for (const w of [linux, windows]) assert.equal(w.key(`${ESC}[<0;${x};${field + 1}M`), `${ESC}[<0;${left + 5};${field + 1}M`);
+      assert.equal(row.search(/\S/), sign, row);
+      assert.equal(row[sign], '\u23ce');
+      assert.ok(row.endsWith(' \u276e'));
     }
+    for (let k = typed.length; k >= 0; k--) show(typed, k);
+    const rows = typed.split('\n');
+    if (rows.length > 1) {
+      const last = linux.rows.findLast((r) => r.includes(joined(rows.at(-1).split(' ')[0])));
+      const end = last.lastIndexOf(joined(rows.at(-1).split(' ')[0])) + joined(rows.at(-1).split(' ')[0]).length;
+      assert.ok(linux.rows.some((r) => r.slice(0, end + 2).endsWith(`${joined(rows[0].split(' ')[0])} \u276e`)), last);
+    }
+    for (const key of ['C', 'D']) assert.equal(windows.key(`${ESC}[${key}`), linux.key(`${ESC}[${key}`), typed);
   }
+});
+
+test('an edit in the middle of what is typed into a side chat keeps the order of its line', () => {
+  for (const docked of [false, true]) for (const [typed, caret, letters] of [
+    ['orange tree در باغ ما خوب میوه می دهد', 20, 'هاب'],
+    ['در این باغ ما apple tree', 6, 'یک '],
+    ['در باغ 14 tree و باز هم 22 apple', 3, 'آن'],
+    ['یک متن با چند کلمه تا به خط بعد برود و آنجا green apple را ببینیم', 40, 'هم '],
+  ]) {
+    const { linux, windows, show, type } = besidePair(docked);
+    for (const w of [linux, windows]) w.key(`${ESC}[200~${typed}${ESC}[201~`);
+    show(typed);
+    let now = typed;
+    let at = caret;
+    show(now, at);
+    for (const c of letters) {
+      type(c);
+      now = now.slice(0, at) + c + now.slice(at++);
+      show(now, at);
+    }
+    for (let k = 0; k < letters.length; k++) {
+      type('\x7f');
+      now = now.slice(0, at - 1) + now.slice(at--);
+      show(now, at);
+    }
+    assert.equal(now, typed);
+  }
+});
+
+test('a click in the field of a side chat lands on the letter under it', () => {
+  for (const docked of [false, true]) {
+    const typed = 'این متن بلندتر باید به خط دوم برسد تا orange tree را ببینیم';
+    const { linux, windows, show } = besidePair(docked);
+    windows.key(typed);
+    const { field, left } = show(typed);
+    const word = joined('این');
+    const x = linux.rows[field].lastIndexOf(word) + word.length;
+    for (const w of [linux, windows]) assert.equal(w.key(`${ESC}[<0;${x};${field + 1}M`), `${ESC}[<0;${left + 5};${field + 1}M`);
+  }
+});
+
+test('arrows between words do not turn a prompt into a row of tabs', () => {
+  const typed = 'باغ  \u2192 سیب  \u2192 apple tree';
+  const [linux, windows] = pair(60, 6);
+  windows.key(typed);
+  for (const w of [linux, windows]) w.prompt(typed);
+  same(linux, windows, typed);
+  assert.ok(linux.rows[2].endsWith(`apple tree \u2192  ${joined('سیب')} \u2192  ${joined('باغ')}\u00a0\u276e`), linux.rows[2]);
 });
 
 test('Claude Code on Windows: a short mixed line keeps the order it was typed in, also after it is sent', () => {

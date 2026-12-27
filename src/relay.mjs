@@ -440,6 +440,9 @@ export class Relay {
     this.bare = false;
     this.inside = false;
     this.field = false;
+    this.brim = 2;
+    this.past = '';
+    this.echo = null;
     this.side = null;
   }
 
@@ -2073,6 +2076,7 @@ export class Relay {
         body += this._drawRow(row, y, y > 0 ? scr[y - 1] : this.gone, over);
       }
       this.memo = null;
+      this._remind();
       if (body) body = open + body + this._close();
       else { this.drawing = false; this.ty = ty; }
     }
@@ -2182,27 +2186,32 @@ export class Relay {
       let bare = true;
       for (let k = top; k < end && bare; k++) bare = !inner(k).some((c) => c.includes('\u200c'));
       views.push({ id: `${left}:${to}`, top, end, from: left + 2, to, shift: 1, paper: left + 1, bare, holds: (row) => row.ch.slice(to, right).every((c) => c === '' || isSpace(c) || isEdge(c) || isArrow(c)) });
-      views.push({ id: `${left}>`, top: end + 1, end: this._fieldEnd(end + 1, foot, left + 2, right), from: left + 2, to: right, shift: 1, paper: left + 1, bare: false, field: true, holds: () => true });
+      views.push({ id: `${left}>`, top: end + 1, end: this._fieldEnd(end + 1, foot, left + 2, right), from: left + 2, to: right, shift: 1, paper: left + 1, bare: false, field: true, brim: framed ? 5 : 4, holds: () => true });
     }
     return views;
   }
 
   _fieldEnd(top, foot, from, to) {
-    const inkAt = (k) => {
-      const { ch, at } = this.scr[k];
-      let x = k === top ? from + 1 : from;
+    const inkAt = (k, x0) => {
+      const { ch } = this.scr[k];
+      let x = x0;
       while (x < to && (ch[x] === '' || isSpace(ch[x]))) x++;
-      return x < to && !isBox(ch[x]) && (k === top || x === from + 2 || x === from + 3) ? at[x] : null;
+      return x;
     };
     const { ch, at } = this.scr[top];
     const enter = ch.lastIndexOf(ENTER, to - 1);
-    const ink = inkAt(top);
     let end = top + 1;
-    if (enter < from || !ink || sameInk(ink, at[enter])) return end;
-    while (end < foot) {
-      const next = inkAt(end);
-      if (!next || !sameInk(next, ink)) break;
-      end++;
+    if (enter < from) return end;
+    const first = inkAt(top, from + 1);
+    let ink = first < enter ? at[first] : null;
+    for (let k = end; k < foot; k++) {
+      const row = this.scr[k];
+      const x = inkAt(k, from);
+      if (x < to) {
+        if (x < from + 2 || sameInk(row.at[x], at[enter]) || (ink ? !sameInk(row.at[x], ink) : isBox(row.ch[x]))) break;
+        ink = row.at[x];
+      }
+      if (x < to || k === this.y) end = k + 1;
     }
     return end;
   }
@@ -2222,6 +2231,7 @@ export class Relay {
     sub.bare = bare;
     sub.rows = end - top;
     sub.field = Boolean(view.field);
+    if (sub.field) sub.brim = view.brim;
     const typing = sub.field && this.y >= top && this.y < end && this.x >= from && this.x < to;
     sub.y = typing ? this.y - top : -1;
     sub.x = typing ? this.x - from : 0;
@@ -2269,7 +2279,18 @@ export class Relay {
       TRUTH = outer;
       this.memo = null;
     }
+    this._remind();
     return done;
+  }
+
+  _remind() {
+    if (!this.visual || !this.box || !this.box.size) return;
+    const rows = [...this.box].sort((a, b) => a - b).map((y) => {
+      const row = this.scr[y];
+      const text = (row.shown && row.lch ? row.lch : row.ch).slice(2).map((c) => (c === '' ? '' : String.fromCodePoint(c.codePointAt(0)))).join('').trimEnd();
+      return (this.field && text.endsWith(ENTER) ? text.slice(0, -1) : text).trim();
+    });
+    this.past = rows.join(' ');
   }
 
   _paintViews(row, y, views) {
@@ -2641,7 +2662,8 @@ export class Relay {
     const x0 = 2;
     let x1 = cols;
     while (x1 > x0 && isSpace(ch[x1 - 1])) x1--;
-    if (this.field && ch[x1 - 1] === ENTER) x1 -= isSpace(ch[x1 - 2]) ? 2 : 1;
+    const enter = this.field && ch[x1 - 1] === ENTER ? x1 - 1 : -1;
+    if (enter > 0) do x1--; while (x1 > x0 && isSpace(ch[x1 - 1]));
     const runs = inkRuns(ch, at, x0, x1);
     if (!runs.some((r) => r.rtl)) return null;
     const prev = row.seen === this.drawn ? row.prior : row.shown ? row.lch : null;
@@ -2664,7 +2686,10 @@ export class Relay {
       const { read, lost } = readPart(own, part, {
         lit,
         caret: here ? this.x : -1,
+        plain: this.field,
+        spare: enter > 0 && this._widest(y, x1) ? Math.min(enter - 1 - x1, 3) : 0,
         hint: before ? hintIn(before, part.a, part.last ? cols : part.b) : null,
+        past: this._memory(),
         gap: (text) => this._gapAfter(wordBefore(ch, runs, i), text, before ? before.slice(part.a) : []),
         fits: i || !over ? undefined : (word) => this._wrapped(over, word),
         vote: sidesVote(ch, part.a, part.b),
@@ -2679,11 +2704,27 @@ export class Relay {
     return { ch: nch, at: nat, org, x0 };
   }
 
+  _memory() {
+    if (!this.past) return null;
+    const { version } = this.keys;
+    if (!this.echo || this.echo.past !== this.past || this.echo.version !== version) this.echo = { id: ++echoes, past: this.past, version, text: `${this.past}\n${this.keys.plain}` };
+    return this.echo;
+  }
+
+  _widest(y, end) {
+    return this.scr.every((row, k) => {
+      if (k === y) return true;
+      let x = this.cols;
+      while (x > 0 && isSpace(row.ch[x - 1])) x--;
+      return (k === this.y ? Math.max(x, this.x + 1) : x) < end;
+    });
+  }
+
   _wrapped(above, word) {
     const ch = above.shown && above.lch ? above.lch : above.ch;
     let end = this.cols;
-    while (end > 0 && isSpace(ch[end - 1])) end--;
-    return end + 1 + word.reduce((n, c) => n + c.w, 0) > this.cols - 2;
+    while (end > 0 && (isSpace(ch[end - 1]) || (this.field && ch[end - 1] === ENTER))) end--;
+    return end + 1 + word.reduce((n, c) => n + c.w, 0) > this.cols - this.brim;
   }
 
   _gapAfter(word, cells, before) {
@@ -2700,7 +2741,7 @@ export class Relay {
 
   _drawRtl(row, y, above) {
     const cols = this.cols;
-    const bar = this.pi ? null : chipBar(row.ch, row.at, cols, this.visual);
+    const bar = this.pi || this.field ? null : chipBar(row.ch, row.at, cols, this.visual);
     const src = bar && this.visual ? chipSource(row.ch, row.at, cols, bar) : this.visual && this.scr[y] === row ? this._apart(row, y) : null;
     const lay = src || row;
     const dch = lay.ch.slice();
@@ -2987,6 +3028,7 @@ function chipBar(ch, at, cols, visual) {
     else if (visual && x - a > 2 && mark(x - 1) && isSpace(ch[x - 2])) p = 1;
     chips.push({ a, b: x, p });
   }
+  if (chips.length && ch[chips[0].a] === '\u276f' && chips[0].b - chips[0].a > 1) return null;
   for (const c of chips) for (let k = c.a; k < c.b; k++) if (isBox(ch[k]) || isEdge(ch[k])) return null;
   if (chips.length >= 3 && chips.every((c) => c.p >= 0 && (visual || mark(c.a)))) return chips;
   const tabs = chips.length >= 3 && chips.filter((c) => litChip(ch, at, c, cols)).length === 1 ? chips : headerChips(ch, at, chips, cols);
@@ -3135,12 +3177,14 @@ const truthKey = (truth) => {
   return `${TRUTHS.get(truth)}.${truth.version}:`;
 };
 
-function undo(cps, p, hint = null, fit = null, grid = '') {
-  const key = truthKey(TRUTH) + p + (hint ? String.fromCodePoint(...hint) + '\n' : '') + (fit ? grid + '\t' : '') + String.fromCodePoint(...cps);
+let echoes = 0;
+
+function undo(cps, p, hint = null, fit = null, grid = '', past = null) {
+  const key = truthKey(TRUTH) + p + (past ? past.id + '\r' : '') + (hint ? String.fromCodePoint(...hint) + '\n' : '') + (fit ? grid + '\t' : '') + String.fromCodePoint(...cps);
   let found = UNDONE.get(key);
   if (!found) {
     if (UNDONE.size > 4000) UNDONE.clear();
-    found = fromVisual(cps, p, hint, TRUTH ? knownBy(TRUTH) : null, fit);
+    found = fromVisual(cps, p, hint, TRUTH ? knownBy(TRUTH) : null, fit, past ? past.text : '');
     UNDONE.set(key, found);
   }
   return found;
@@ -3153,7 +3197,7 @@ function undoLine(cps, guess, hint = null) {
   let level;
   if (c[0].known !== c[1].known) level = c[0].known > c[1].known ? 0 : 1;
   else if (ok[0] !== ok[1]) level = ok[1] ? 1 : 0;
-  else if (ok[0] && c[0].full !== c[1].full) level = c[0].full ? 0 : 1;
+  else if (ok[0] && c[0].full !== c[1].full) level = c[0].full > c[1].full ? 0 : 1;
   else if (ok[0] && !c[plain].turns.length && c[1 - plain].turns.length) level = c[plain].stray ? 1 - plain : plain;
   else if (ok[0] && c[0].pen !== c[1].pen) level = c[0].pen < c[1].pen ? 0 : 1;
   else level = guess(c);
@@ -3522,9 +3566,9 @@ function boxOrder(ch, at, boxes, x0, x1, cols) {
 
 const TIGHT = new Set(['\u060c', '\u061b', '\u061f', '.', ',', ':', ';', '!', '?', ')', ']', '}', '\u00bb', '\u201d', '\u2026']);
 
-function readPart(cells, part, { lit = -1, caret = -1, hint = null, gap = () => 0, fits = () => true, vote = 0, lean = 1, cols }) {
+function readPart(cells, part, { lit = -1, caret = -1, plain = false, spare = 0, hint = null, past = null, gap = () => 0, fits = () => true, vote = 0, lean = 1, cols }) {
   const cps = cpsOf(cells);
-  const c = [undo(cps, 0, hint), undo(cps, 1, hint)];
+  const c = [0, 1].map((p) => undo(cps, p, hint, null, '', past));
   const order = c.map((r) => visualOrder(r.levels));
   const place = (p, lost) => {
     let x = part.a + lost;
@@ -3537,8 +3581,8 @@ function readPart(cells, part, { lit = -1, caret = -1, hint = null, gap = () => 
   };
   const room = part.last && part.prev >= 0 ? [1, 0, 2, 3].filter((n) => part.b + n <= cols) : [0];
   const told = caret >= 0 && lit >= part.a && (lit < part.b || part.last);
-  const at = told ? [place(0, 0) === caret, room.filter((n) => place(1, n) === caret)] : null;
   const [left, right] = blankEnds(cells, lit);
+  const at = told ? [place(0, 0) === caret, room.filter((n) => place(1, n) === caret)] : plain && caret >= part.b ? [true, left > 0 ? [Math.max(spare, caret + 1 - part.b)] : []] : null;
   const after = part.prev >= 0;
   const odd = [
     (after !== left > 0 ? 1 : 0) + (part.last || right > 0 ? 0 : 1),
@@ -3552,13 +3596,13 @@ function readPart(cells, part, { lit = -1, caret = -1, hint = null, gap = () => 
   else if (at && at[0] !== at[1].length > 0) p = at[0] ? 0 : 1;
   else if (a.known !== b.known) p = a.known > b.known ? 0 : 1;
   else if (odd[0] !== odd[1]) p = odd[0] < odd[1] ? 0 : 1;
-  else if (a.full !== b.full) p = a.full ? 0 : 1;
+  else if (a.full !== b.full) p = a.full > b.full ? 0 : 1;
   else if (wraps[0] !== wraps[1]) p = wraps[0] ? 0 : 1;
   else if (a.pen !== b.pen) p = a.pen < b.pen ? 0 : 1;
   else if (vote) p = vote > 0 ? 1 : 0;
   else p = lean;
-  if (p === 0 || room.length < 2) return { read: reads[p], lost: 0 };
-  return { read: reads[p], lost: Math.min(at && at[1].length ? at[1][0] : gap(reads[p]), cols - part.b) };
+  const lost = p === 0 ? 0 : at && at[1].length ? at[1][0] : room.length > 1 ? gap(reads[p]) : spare;
+  return { read: reads[p], lost: Math.min(lost, cols - part.b) };
 }
 
 function firstWord(cells) {

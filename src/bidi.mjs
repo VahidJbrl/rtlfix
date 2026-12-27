@@ -820,6 +820,9 @@ function oddness(cps, mixed) {
   return pen;
 }
 
+const SAME = 4;
+const PAST_RUNS = 5;
+
 function agreement(text, hint) {
   let i = 0;
   while (i < text.length && GAPS.has(text[i])) i++;
@@ -827,7 +830,31 @@ function agreement(text, hint) {
   while (end > i && GAPS.has(text[end - 1])) end--;
   let n = 0;
   while (i + n < text.length && n < hint.length && text[i + n] === hint[n]) n++;
-  return { n, full: n >= hint.length || i + n >= end };
+  return { n, full: n >= hint.length || i + n >= end ? SAME : 0 };
+}
+
+function traced(text, past) {
+  const s = String.fromCodePoint(...text).trim();
+  if (!s || past.includes(s)) return s ? SAME : 0;
+  const longest = (piece) => {
+    let [lo, hi] = [0, s.length];
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (past.includes(piece(mid))) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  };
+  const head = longest((n) => s.slice(0, n));
+  const tail = longest((n) => s.slice(s.length - n));
+  for (let k = 1; k < SAME && s.length > 4 * k; k++) {
+    for (let at = Math.min(head, s.length - k); at >= Math.max(0, s.length - k - tail); at--) if (past.includes(s.slice(0, at) + s.slice(at + k))) return SAME - k;
+    for (let at = Math.min(head, s.length - 1); at >= Math.max(1, s.length - tail); at--) {
+      const [a, b] = [s.slice(0, at), s.slice(at)];
+      for (let i = past.indexOf(a); i >= 0; i = past.indexOf(a, i + 1)) if (past.startsWith(b, i + at + k)) return SAME - k;
+    }
+  }
+  return 0;
 }
 
 function turnsOf(text, at, p) {
@@ -867,7 +894,7 @@ function drawnWith(text, turns, p) {
   return visualOrder(resolveLevels(marked, p, { glue: false })).map((k) => from[k]).filter((j) => j >= 0);
 }
 
-function tryVisual(cps, t0, p, runs, flip, swappedFirst, hint) {
+function tryVisual(cps, t0, p, runs, flip, swappedFirst, hint, past) {
   const levels = visualTypes(t0, cps, p, runs, flip, swappedFirst);
   const order = visualOrder(levels);
   const text = order.map((k) => cps[k]);
@@ -886,11 +913,12 @@ function tryVisual(cps, t0, p, runs, flip, swappedFirst, hint) {
   }
   let flips = swappedFirst === (p === 1) ? 0 : 1;
   for (const f of flip) flips += f;
-  const { n: agree, full } = hint ? agreement(text, hint) : { n: 0, full: false };
+  let { n: agree, full } = hint ? agreement(text, hint) : { n: 0, full: 0 };
+  if (past && full < SAME) full = traced(text, past);
   return { levels, ok, turns, full, pen: oddness(text, !hint), agree, kept, flips, flip, swappedFirst, text };
 }
 
-const better = (a, b) => (a.ok !== b.ok ? a.ok : a.full !== b.full ? a.full : a.turns.length !== b.turns.length ? a.turns.length < b.turns.length : a.pen !== b.pen ? a.pen < b.pen : a.agree !== b.agree ? a.agree > b.agree : a.kept !== b.kept ? a.kept : a.flips < b.flips);
+const better = (a, b) => (a.ok !== b.ok ? a.ok : a.full !== b.full ? a.full > b.full : a.turns.length !== b.turns.length ? a.turns.length < b.turns.length : a.pen !== b.pen ? a.pen < b.pen : a.agree !== b.agree ? a.agree > b.agree : a.kept !== b.kept ? a.kept : a.flips < b.flips);
 
 function plausible(cps, t0, known) {
   let best = [];
@@ -899,10 +927,13 @@ function plausible(cps, t0, known) {
     if (cur.length > best.length) best = cur;
     cur = [];
   };
+  let was = 0;
   for (let k = 0; k < cps.length; k++) {
     const c = t0[k];
-    if (c === L || c === R || c === AL || c === EN || c === AN) cur.push(k);
-    else close();
+    const side = c === R || c === AL ? -1 : c === L || c === EN || c === AN ? 1 : 0;
+    if (side !== was) close();
+    if (side) cur.push(k);
+    was = side;
   }
   close();
   if (!best.length) return 0;
@@ -912,7 +943,7 @@ function plausible(cps, t0, known) {
   return found === null ? 6 : found ? 8 : 0;
 }
 
-export function fromVisual(cps, p, hint = null, known = null, fit = null) {
+export function fromVisual(cps, p, hint = null, known = null, fit = null, past = '') {
   const t0 = classesOf(cps);
   for (let k = 0; k < t0.length; k++) {
     if (t0[k] === BN) t0[k] = ON;
@@ -931,13 +962,13 @@ export function fromVisual(cps, p, hint = null, known = null, fit = null) {
   const both = cps.some((cp) => BRACKET_TYPE.has(cp)) ? [p === 1, p !== 1] : [p === 1];
   let top = null;
   for (const swappedFirst of both) {
-    let cur = tryVisual(cps, t0, p, runs, runs.map((run) => (run.marked ? 1 : 0)), swappedFirst, hint);
+    let cur = tryVisual(cps, t0, p, runs, runs.map((run) => (run.marked ? 1 : 0)), swappedFirst, hint, past);
     for (let round = 0; round <= 2 * free.length; round++) {
       let best = cur;
       for (const i of free) {
         const flip = cur.flip.slice();
         flip[i] ^= 1;
-        const next = tryVisual(cps, t0, p, runs, flip, swappedFirst, hint);
+        const next = tryVisual(cps, t0, p, runs, flip, swappedFirst, hint, past);
         if (better(next, best)) best = next;
       }
       if (best === cur) break;
@@ -953,7 +984,7 @@ export function fromVisual(cps, p, hint = null, known = null, fit = null) {
     const scan = (idx, from) => {
       for (const swappedFirst of both) {
         for (let mask = from; mask < 1 << idx.length; mask++) {
-          const c = tryVisual(cps, t0, p, runs, flipped(idx, mask), swappedFirst, hint);
+          const c = tryVisual(cps, t0, p, runs, flipped(idx, mask), swappedFirst, hint, past);
           const k = (c.ok && known(c.text)) || 0;
           if (k > score) {
             pick = c;
@@ -966,6 +997,14 @@ export function fromVisual(cps, p, hint = null, known = null, fit = null) {
     if (score < 2 && open.length <= limit) scan(open, 0);
     if (score < 2 && loose.length && free.length <= limit) scan(free, 1 << open.length);
   }
+  if (past && !score && pick.full < SAME && open.length <= PAST_RUNS) {
+    for (const swappedFirst of both) {
+      for (let mask = 0; mask < 1 << open.length; mask++) {
+        const c = tryVisual(cps, t0, p, runs, flipped(open, mask), swappedFirst, hint, past);
+        if (c.ok && c.full > pick.full) pick = c;
+      }
+    }
+  }
   let searched = false;
   if (fit && !(pick.ok && fit(pick.levels))) {
     let best = null;
@@ -974,7 +1013,7 @@ export function fromVisual(cps, p, hint = null, known = null, fit = null) {
     const scan = (idx, from) => {
       for (const swappedFirst of both) {
         for (let mask = from; mask < 1 << idx.length; mask++) {
-          const c = tryVisual(cps, t0, p, runs, flipped(idx, mask), swappedFirst, hint);
+          const c = tryVisual(cps, t0, p, runs, flipped(idx, mask), swappedFirst, hint, past);
           if (!c.ok || !fit(c.levels)) continue;
           const k = (known && known(c.text)) || 0;
           if (!best || k > most || (!strict && k === most && better(c, best))) {

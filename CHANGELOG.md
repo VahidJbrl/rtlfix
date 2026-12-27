@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.2 (2026-12-27)
+
+In a `/btw` side chat, what you type stays in place on every line, and the `⏎` sign stays after your text.
+
+- On Windows, in versions before 1.5.1, the `⏎` sign stood between `❯` and the first word of a Persian line, and the cursor was two columns off. 1.5.1 put that right for a text of one line. This version does the same for longer texts.
+- On Windows, a line below the first one no longer jumps when you type a space at its end. Above the prompt it moved two columns to the right, and beside the chat it changed sides, with its letters apart, until the next letter.
+- On every system, the text after an empty line in the field is part of it. It stood two columns too far to the right, and beside the chat it was not laid out at all.
+- On Windows, the first line of the field stays next to `❯` when a line below it is longer.
+- An edit in the middle of a line keeps the order of its words and numbers. On Windows, a line with an English word at one end could change sides while you edited it.
+- In a line that starts with English, a number typed right after a Persian word, as in the name of a file, stays there on Windows.
+- Arrows between words, as in `منو  → تنظیمات  → نمایش`, no longer make rtlfix take a prompt for the row of tabs above a question.
+
 ## 1.5.1 (2026-12-27)
 
 On Windows, a line with `/btw`, another command or a word such as `ultrathink` keeps its order while you type it. On every system, what you type into a `/btw` side chat reads right to left.

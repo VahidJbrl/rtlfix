@@ -40,6 +40,12 @@ export class Typed {
     this.form = null;
     this.lines = null;
     this.mask = null;
+    this.bare = null;
+  }
+
+  get plain() {
+    this.bare ??= this.text.replace(/[\p{M}\u200c-\u200f]/gu, '').replace(/\s+/g, ' ');
+    return this.bare;
   }
 
   feed(buf) {
