@@ -7,16 +7,25 @@ import { Relay } from './relay.mjs';
 import { inputPath, COPY } from './pointer.mjs';
 import { takesLtrMarks } from './text.mjs';
 import { wheelFor } from './wheel.mjs';
+import { isPi } from './pi.mjs';
 
 const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 const USAGE =
   'usage: rtlfix tui <program> [args...]\n' +
   '  e.g. rtlfix tui claude\n' +
-  '       rtlfix tui qwen';
+  '       rtlfix tui qwen\n' +
+  '       rtlfix tui pi';
 
 export function isClaude(cmd) {
   return cmd.slice(0, 3).some((a) => /(^|[/\\])claude(\.exe|\.js|\.mjs)?$|@anthropic-ai[/\\]claude-code/.test(String(a)));
+}
+
+const isQwen = (cmd) => cmd.slice(0, 3).some((a) => /(^|[/\\])qwen(\.exe|\.cmd|\.js)?$|@qwen-code[/\\]/.test(String(a)));
+
+export function piOrNot(cmd) {
+  if (isPi(cmd)) return true;
+  return isClaude(cmd) || isQwen(cmd) ? false : null;
 }
 
 export function childEnv(cmd, env = process.env, platform = process.platform) {
@@ -153,8 +162,8 @@ function fixClipboard(from, to) {
   } catch { }
 }
 
-function pipeRelay(child, { cursor, hello = false, filter = null, visual = false, markCells = false, ltrMarks = false, stripOverflowMarks = false, truth = null, wheel = null, onTty = null, onStop = null } = {}) {
-  let relay = hello ? null : new Relay({ cols: process.stdout.columns, rows: process.stdout.rows, cursor, visual, ltrMarks, stripOverflowMarks, truth });
+function pipeRelay(child, { cursor, hello = false, filter = null, visual = false, markCells = false, ltrMarks = false, truth = null, pi = null, wheel = null, onTty = null, onStop = null } = {}) {
+  let relay = hello ? null : new Relay({ cols: process.stdout.columns, rows: process.stdout.rows, cursor, visual, ltrMarks, truth, pi });
   let head = Buffer.alloc(0);
   let tail = Buffer.alloc(0);
   let failed = false;
@@ -224,15 +233,16 @@ function pipeRelay(child, { cursor, hello = false, filter = null, visual = false
       const nl = head.indexOf(0x0a);
       if (nl < 0 && head.length < 256) return;
       const m = /^rtlfix-conpty (\d+) (\d+) (\d+) (\d+)(?: ([01]))?/.exec(head.subarray(0, Math.max(nl, 0)).toString('latin1'));
+      const cells = m && m[5] ? m[5] === '1' : markCells;
       relay = new Relay({
         cols: (m && Number(m[3])) || process.stdout.columns,
         rows: (m && Number(m[4])) || process.stdout.rows,
         cursor: m ? [Number(m[1]), Number(m[2])] : null,
         visual,
-        markCells: m && m[5] ? m[5] === '1' : markCells,
-        ltrMarks,
-        stripOverflowMarks,
+        markCells: cells,
+        ltrMarks: takesLtrMarks(process.platform, process.env, undefined, cells),
         truth,
+        pi,
       });
       chunk = m ? head.subarray(nl + 1) : head;
       head = null;
@@ -318,7 +328,7 @@ async function tuiWindows(cmd, env) {
   });
   const claude = isClaude(cmd);
   const truth = claude ? new (await import('./transcript.mjs')).Transcript({ cwd: process.cwd(), env }) : null;
-  const io = pipeRelay(child, { hello: true, visual: claude, markCells: true, stripOverflowMarks: true, truth });
+  const io = pipeRelay(child, { hello: true, visual: claude, markCells: true, truth, pi: piOrNot(cmd) });
   process.stdout.on('error', () => child.kill());
   for (const sig of ['SIGINT', 'SIGBREAK', 'SIGHUP', 'SIGTERM']) process.on(sig, () => child.kill());
   child.on('close', (code) => {
@@ -400,6 +410,7 @@ export function tuiMain(argv) {
   const io = pipeRelay(child, {
     cursor,
     ltrMarks: takesLtrMarks(),
+    pi: piOrNot(cmd),
     wheel: isClaude(cmd) ? wheelFor(process.env, process.cwd()) : null,
     onTty: (path, pid) => { tty = path; leader = pid; },
     onStop: () => {

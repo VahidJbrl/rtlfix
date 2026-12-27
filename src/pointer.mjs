@@ -6,6 +6,11 @@ const POINTER = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
 const PARTIAL = /\x1b(?:\[[\d;<=>?]*|O|\[M[\s\S]{0,2})?$/;
 const DOUBLE_CLICK = 500;
 const ERASE = /^(?:\x7f|\x08|\x1b\[3~)/;
+const ERASES = /^(?:\x7f|\x08|\x1b\[3(?:;1(?::1)?)?~|\x1b\[127(?:;2(?::1)?)?u)/;
+const COPIES = /^(?:\x03|\x1b\[(?:99|\d+:\d*:99);5(?::1)?u)/;
+const IDLE = /\x1b\[(?:[IO]|[\d;:]*:3[A-Za-z~])/g;
+const RELEASED = /^[\s\S]*\x1b\[<\d+;\d+;\d+m/;
+const SETTLE = 120;
 
 export function inputPath({ relay, visual = false, wheel = null, send, show, copy, fix = null, clock = Date.now, wait = 25 }) {
   let selecting = false;
@@ -101,6 +106,59 @@ export function inputPath({ relay, visual = false, wheel = null, send, show, cop
     return parts;
   };
 
+  let picked = null;
+  const point = (b, at, end) => {
+    if ((b & 67) !== 0) return;
+    const now = clock();
+    if (end === 'M' && !(b & 32)) {
+      const word = [at[0], ...relay().word(at)].join();
+      const again = clicked && now - clicked.time <= DOUBLE_CLICK && clicked.word === word;
+      clicked = { word, time: now, count: again ? (clicked.count % 3) + 1 : 1 };
+      picked = { from: at, to: at, clicks: clicked.count, moved: false, held: true };
+    } else if (picked && picked.held) {
+      picked.to = at;
+      if (end === 'M') picked.moved = true;
+      else picked.held = false;
+      if (picked.moved) clicked = null;
+    }
+    if (picked) picked.time = now;
+  };
+
+  const unsettled = (text) => {
+    if (!picked || picked.held || !(picked.moved || picked.clicks > 1)) return 0;
+    const key = text.replace(IDLE, '');
+    return ERASES.test(key) || COPIES.test(key) ? picked.time + SETTLE - clock() : 0;
+  };
+
+  const typedOver = (text) => {
+    const key = text.replace(IDLE, '');
+    if (!key || !picked) return text;
+    const { moved, clicks } = picked;
+    const r = relay();
+    const [, does] = [[ERASES, (p) => r.erased(p)], [COPIES, (p) => r.unselected(p)]].find(([keys]) => keys.test(key)) || [];
+    const instead = does && (moved || clicks > 1) ? does(picked) : '';
+    picked = null;
+    return instead ? instead + key.replace(ERASES.test(key) ? ERASES : COPIES, '') : text;
+  };
+
+  const picks = (buf) => {
+    const s = buf.toString('latin1');
+    if (!picked && !s.includes('\x1b[<')) return buf;
+    let out = '';
+    let last = 0;
+    for (const m of s.matchAll(POINTER)) {
+      const [event, b, x, y, end] = m;
+      const at = [Number(y) - 1, Number(x) - 1];
+      out += typedOver(s.slice(last, m.index));
+      last = m.index + event.length;
+      const ends = picked && picked.held && end === 'm';
+      point(Number(b), at, end);
+      out += ends && !picked.moved ? `\x1b[<${b};${relay().released(at, picked.clicks) + 1};${y}m` : event;
+    }
+    out += typedOver(s.slice(last));
+    return out === s ? buf : Buffer.from(out, 'latin1');
+  };
+
   const input = (buf) => {
     let parts = [[buf.toString('latin1'), true]];
     if (visual) {
@@ -118,23 +176,37 @@ export function inputPath({ relay, visual = false, wheel = null, send, show, cop
       out.push(b);
     }
     const all = Buffer.concat(out);
+    if (r && r.pi) try { return picks(all); } catch { return all; }
     if (!wheel || !r) return all;
     try { return wheel.input(all, () => !r.panelShown()); } catch { return all; }
+  };
+
+  const hold = (rest, ms) => {
+    pending = rest;
+    waiting = setTimeout(() => {
+      pending = '';
+      if (rest) send(input(Buffer.from(rest, 'latin1')));
+    }, ms);
   };
 
   const feed = (buf) => {
     clearTimeout(waiting);
     let s = pending + buf.toString('latin1');
     pending = '';
+    const r = relay();
+    if (r && r.pi) {
+      const done = RELEASED.exec(s);
+      if (done && done[0].length < s.length) {
+        send(input(Buffer.from(done[0], 'latin1')));
+        s = s.slice(done[0].length);
+      }
+      const rest = unsettled(s);
+      if (rest > 0) return hold(s, rest);
+    }
     const cut = PARTIAL.exec(s);
     if (cut) {
-      pending = cut[0];
       s = s.slice(0, cut.index);
-      waiting = setTimeout(() => {
-        const rest = pending;
-        pending = '';
-        if (rest) send(input(Buffer.from(rest, 'latin1')));
-      }, wait);
+      hold(cut[0], wait);
     }
     if (s) send(input(Buffer.from(s, 'latin1')));
   };

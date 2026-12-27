@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 
 const SOURCE = new URL('./conpty.cs', import.meta.url);
 const META = /([()\][%!^"`<>&|;, *?])/g;
+const BARE = /^[\w.:\\/@+-]+$/;
 const CONSOLE_FILES = ['conpty.dll', 'OpenConsole.exe'];
 
 const envGet = (env, name) => {
@@ -48,8 +49,9 @@ export function quoteArg(arg) {
 }
 
 function cmdArg(arg) {
-  const quoted = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`;
-  return quoted.replace(META, '^$1').replace(META, '^$1');
+  if (BARE.test(arg)) return arg;
+  const quoted = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`.replace(META, '^$1');
+  return arg.includes('"') ? quoted.replace(META, '^$1') : quoted;
 }
 
 export function isBatch(program) {

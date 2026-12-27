@@ -121,8 +121,9 @@ function shapeCells(cells) {
   });
 }
 
-export function takesLtrMarks(platform = process.platform, env = process.env, kernel = release()) {
-  return platform !== 'win32' && !env.WSL_DISTRO_NAME && !env.WSL_INTEROP && !/microsoft/i.test(kernel);
+export function takesLtrMarks(platform = process.platform, env = process.env, kernel = release(), cells = true) {
+  if (platform === 'win32') return !cells && env.TERM_PROGRAM === 'vscode';
+  return !env.WSL_DISTRO_NAME && !env.WSL_INTEROP && !/microsoft/i.test(kernel);
 }
 
 export function lineWidth(text) {

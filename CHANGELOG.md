@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.5.0 (2026-12-27)
+
+rtlfix works with Pi: `rtlfix pi`, on Linux, macOS and Windows, in Pi's fullscreen and regular modes.
+
+- Everything rtlfix does for Claude Code is there in Pi too: joined letters, word order, brackets, lists, tables, numbers and dates, half-spaces, the cursor, arrow keys, mouse clicks, selections, tab titles, resizing, Ctrl+Z and the text that stays in the terminal after you leave.
+- A Persian quote has its line on the right, on every line of the quote. English quotes, tables and boxes stay as they are.
+- Pi lays its scrollbar over the last column while you scroll, and notes such as `Copied!` and `Jump to latest message` over the text. They stay whole and in their place, and the lines under them no longer move or change sides when they come and go. The search box stays in its corner, with the lines read on beside it.
+- `/review API برای چیست؟` reads with the command first, as you type it and after you send it.
+- The choices of a Persian question from Pi or an extension are all drawn right to left, English ones too, with the arrow pointing at the text. So is the field for your own answer.
+- In `/resume` and the command menu, a Persian line keeps its columns: a name that ends with an English word, such as `راهنمای نصب در Linux`, no longer has that word at the far end of the line. The same name keeps its order in the footer and in the title of the terminal tab.
+- A held arrow key moves on in one direction. VS Code reports the repeats of a held key to Pi in another form than the first press, and rtlfix now knows both.
+- Shortcuts such as `Ctrl+C`, `Ctrl+W` and `Ctrl+O` also work in Pi while the keyboard is set to Persian, Arabic or Hebrew.
+- Backspace or Delete removes the text you selected with the mouse in Pi's prompt, and `Ctrl+C` with a selection there keeps what you typed.
+- A double click on the first letter of a word in Pi's prompt selects the word, and a triple click on the first letter of a line selects the line. Pi drops the selection there, and in a Persian word that letter is the rightmost one, where a click often lands.
+- `rtlfix add <program>` gives a program its own shortcut, for example for a script that starts an agent: after `rtlfix add mylauncher`, `rtlfix mylauncher` starts it with right-to-left text drawn correctly. `rtlfix remove` undoes it.
+- On Windows, marks such as the tanvin in «لطفاً» and the hamza in «ادامهٔ» are drawn in every line. Since 1.4.23 rtlfix left them out of lines that reach the right edge, such as every prompt, because VS Code's console seemed to lose a line there. That came from the way it was measured: VS Code's console passes such lines on as they are.
+- On Windows, Persian in VS Code stays readable when VS Code draws its terminal without the GPU, as on Linux and macOS since 1.4.23. The setting `terminal.integrated.gpuAcceleration` is no longer needed for an agent started with rtlfix.
+- On Windows, a batch file started through rtlfix reads its arguments with `%1` as if you had typed them at the prompt. Until now only handing them all on with `%*` worked.
+- In every program, a table cell without Persian text takes its direction from the cell above it only while that line is still on the screen. After a redraw it could follow a line that was already gone.
+- Otherwise Claude Code and Qwen Code are drawn exactly as before.
+
 ## 1.4.37 (2026-12-23)
 
 On Windows, a number stays in its place after an English word that carries a Persian plural ending, in tables, answers and typed text.

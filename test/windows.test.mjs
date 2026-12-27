@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync, existsSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
-import { quoteArg, batchLine, commandLine, findProgram, editorConpty, privateConpty, cacheDir, conptyHost, hostName } from '../src/windows.mjs';
+import { quoteArg, batchLine, commandLine, comspec, findProgram, editorConpty, privateConpty, cacheDir, conptyHost, hostName } from '../src/windows.mjs';
 
 function tree(files) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'rtlfix-win-')));
@@ -32,12 +32,33 @@ test('arguments are quoted the way Windows programs split them', () => {
 test('batch files run through cmd.exe with every special character escaped', () => {
   assert.equal(
     batchLine('C:\\npm\\claude.cmd', ['a&b', 'c"d', '100%']),
-    '/d /s /c "C:\\npm\\claude.cmd ^^^"a^^^&b^^^" ^^^"c\\^^^"d^^^" ^^^"100^^^%^^^""',
+    '/d /s /c "C:\\npm\\claude.cmd ^"a^&b^" ^^^"c\\^^^"d^^^" ^"100^%^""',
   );
   assert.equal(
     commandLine('C:\\npm\\claude.cmd', ['-c'], { ComSpec: 'C:\\Windows\\system32\\cmd.exe' }),
-    'C:\\Windows\\system32\\cmd.exe /d /s /c "C:\\npm\\claude.cmd ^^^"-c^^^""',
+    'C:\\Windows\\system32\\cmd.exe /d /s /c "C:\\npm\\claude.cmd -c"',
   );
+});
+
+test('a batch file reads its arguments as if they were typed at the prompt, and hands them on unchanged', { skip: process.platform !== 'win32' }, () => {
+  const t = tree([]);
+  try {
+    const node = `"${process.execPath}" "%~dp0args.mjs"`;
+    writeFileSync(join(t.root, 'args.mjs'), 'console.log(JSON.stringify(process.argv.slice(2)));');
+    writeFileSync(join(t.root, 'my tool.cmd'), `@echo off\r\n${node} %*\r\n`);
+    writeFileSync(join(t.root, 'one.cmd'), `@echo off\r\nif "%1"=="second" ${node} "%~2"\r\n`);
+    const start = (name, args) => JSON.parse(spawnSync(comspec(), [batchLine(join(t.root, name), args)], { encoding: 'utf8', windowsVerbatimArguments: true }).stdout);
+    const run = (...args) => start('my tool.cmd', args);
+    const plain = ['-c', 'now', 'a b', '', '100%', '%PATH%', 'a&b|c<d>e', '(x)', 'a^b', '--model=x', 'a,b;c', '!x!', '*?', '\u0633\u0644\u0627\u0645 \u062f\u0646\u06cc\u0627'];
+    const quoted = ['c"d', 'say "a & b" now', '"', 'C:\\my dir\\', 'x\\"y z\\'];
+    const all = [...plain, ...quoted];
+    assert.deepEqual(run(...all), all);
+    assert.deepEqual(run(...[...all].reverse()), [...all].reverse());
+    for (const arg of all) assert.deepEqual(run(arg), [arg]);
+    for (const arg of plain) assert.deepEqual(start('one.cmd', ['second', arg]), [arg]);
+  } finally {
+    t.done();
+  }
 });
 
 test('programs are found on PATH with PATHEXT, as cmd.exe finds them', () => {

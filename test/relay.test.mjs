@@ -1026,17 +1026,16 @@ test('where the terminal takes them, each right-to-left glyph is sent with a lef
   assert.equal(screen(out, 30, 2).row(1), screen(plain, 30, 2).row(1));
 });
 
-test('where the console counts each mark as a column, a row that would pass the width is sent without its marks', () => {
+test('a row that fills the whole width keeps its marks, on every system', () => {
   const mark = '\u064b';
-  const rtl = `${cup(1, 1)}مثلا${mark} خوب است`;
-  const kept = relayed([rtl], 30, 2).toString('utf8');
-  const bare = relayed([rtl], 30, 2, { stripOverflowMarks: true }).toString('utf8');
-  assert.ok(kept.includes(mark));
-  assert.ok(!bare.includes(mark));
-  assert.equal(screen(bare, 30, 2).row(1), screen(kept, 30, 2).row(1).split(mark).join(''));
-  const short = `${cup(1, 1)}cafe\u0301 ok`;
-  assert.ok(relayed([short], 30, 2, { stripOverflowMarks: true }).toString('utf8').includes('\u0301'));
-  assert.ok(relayed([rtl], 30, 2, { stripOverflowMarks: true, markCells: true }).toString('utf8').includes(mark));
+  const full = `مثلا${mark} خوب است ${'ب'.repeat(18)}`;
+  for (const options of [{}, { ltrMarks: true }, { visual: true }, { visual: true, ltrMarks: true }]) {
+    const text = options.visual ? claudeRow(full) : full;
+    const out = relayed([`${cup(1, 1)}${text}${cup(3, 1)}next`], 30, 4, options).toString('utf8');
+    assert.ok(out.includes(mark), JSON.stringify(options));
+    assert.equal(screen(out, 30, 4).row(1).replace(/[\u064b\u200e]/g, '').length, 30);
+    assert.equal(screen(out, 30, 4).row(3), 'next');
+  }
 });
 
 const claudeRow = (s) => {

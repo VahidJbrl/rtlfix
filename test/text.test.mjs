@@ -122,6 +122,10 @@ test('left-to-right marks are used outside Windows and WSL, where no Windows con
   assert.equal(takesLtrMarks('linux', {}, '6.8.0-45-generic'), true);
   assert.equal(takesLtrMarks('darwin', {}, '24.1.0'), true);
   assert.equal(takesLtrMarks('win32', {}, '10.0.26200'), false);
+  assert.equal(takesLtrMarks('win32', { TERM_PROGRAM: 'vscode' }, '10.0.26200'), false);
+  assert.equal(takesLtrMarks('win32', { TERM_PROGRAM: 'vscode' }, '10.0.26200', true), false);
+  assert.equal(takesLtrMarks('win32', { TERM_PROGRAM: 'vscode' }, '10.0.26200', false), true);
+  assert.equal(takesLtrMarks('win32', {}, '10.0.26200', false), false);
   assert.equal(takesLtrMarks('linux', { WSL_DISTRO_NAME: 'Ubuntu' }, '6.6.87.2-microsoft-standard-WSL2'), false);
   assert.equal(takesLtrMarks('linux', {}, '5.15.167.4-microsoft-standard-WSL2'), false);
 });

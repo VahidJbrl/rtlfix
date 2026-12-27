@@ -6,6 +6,10 @@ import { shapeCps, isArabic } from './shaping.mjs';
 import { halfSpaces, WordBook } from './zwnj.mjs';
 import { Typed } from './typed.mjs';
 import { cpWidth } from './width.mjs';
+import { withBaseKey } from './keys.mjs';
+import { eraseSelection, wordAt } from './erase.mjs';
+import { isBox, isJunction, isColumnRule, isEdge, isSpace } from './cells.mjs';
+import { isPiTitle, layersOf, isBorder, quoteOf, framed, pointerAt, gapsIn, nameAt, titleParts } from './pi.mjs';
 
 const DEC_SPECIAL = '◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·';
 const CHARSETS = {
@@ -39,6 +43,11 @@ const DIRECTED = /[\u202a-\u202e\u2066-\u2069]/;
 
 export function titleText(text) {
   if (DIRECTED.test(text)) return text;
+  const parts = titleParts(text);
+  return parts ? parts.map((part, k) => (k % 2 ? turnedTitle(part) : part)).join('') : turnedTitle(text);
+}
+
+function turnedTitle(text) {
   const lead = (MARKS.exec(text) || [''])[0];
   const rest = text.slice(lead.length);
   const cps = Array.from(rest, (c) => c.codePointAt(0));
@@ -209,6 +218,10 @@ class Row {
     this.stale = false;
     this.subs = null;
     this.out = null;
+    this.cuts = null;
+    this.under = null;
+    this.base = null;
+    this.rooms = null;
   }
 
   resize(cols, keep = false) {
@@ -248,6 +261,10 @@ class Row {
     this.stale = false;
     this.subs = null;
     this.out = null;
+    this.cuts = null;
+    this.under = null;
+    this.base = null;
+    this.rooms = null;
   }
 }
 
@@ -338,17 +355,24 @@ export class Utf8Decoder {
   }
 }
 
-const INPUT_SEQ = /\x1b(\[|O)(\d*(?:;\d+)?)([CD])|\x1b\[<(\d+);(\d+);(\d+)([Mm])|\x1b\[M([\s\S])([\s\S])([\s\S])/g;
+const INPUT_SEQ = /\x1b(\[|O)(\d*(?:;\d*(?::\d+)?)?)([CD])|\x1b\[<(\d+);(\d+);(\d+)([Mm])|\x1b\[M([\s\S])([\s\S])([\s\S])|\x1b\[(\d+)(?::(\d*))?(;\d+(?::\d+)?)u/g;
 const PASS = true;
 const DROP = false;
 
 export class Relay {
-  constructor({ cols = 80, rows = 24, cursor, visual = false, markCells = false, ltrMarks = false, stripOverflowMarks = false, truth = null } = {}) {
+  constructor({ cols = 80, rows = 24, cursor, visual = false, markCells = false, ltrMarks = false, truth = null, pi = null } = {}) {
+    this.pi = pi === true;
+    this.guess = pi === null;
+    this.tok = 0;
+    this.nil = -1;
+    this.caret = true;
+    this.veiled = false;
+    this.frames = null;
+    this.keyFlags = [];
     this.visual = visual;
     this.truth = visual ? truth : null;
     this.markCells = markCells;
     this.ltrMarks = ltrMarks;
-    this.stripOverflowMarks = stripOverflowMarks && !markCells;
     this.cols = cols;
     this.rows = rows;
     this.decoder = new Utf8Decoder();
@@ -540,7 +564,7 @@ export class Relay {
     if (!buf.includes(0x1b)) return buf;
     const row = this.scr[this.y];
     const seg = row && row.shown && row.segs ? row.segs.find((g) => this.x >= g.a && this.x < g.b) : null;
-    const flip = Boolean(row && row.shown && (seg ? seg.dir : row.dir) === 1 && (seg || (this.x >= row.b0 && rowHasRtl(row))));
+    const flip = Boolean(row && row.shown && (seg ? seg.dir : row.dir) === 1 && (seg || (this.x >= row.b0 && rowHasRtl(row))) && (!this.pi || this._typesAt(row)));
     let typing = null;
     const column = (x, y) => {
       const r = y >= 0 && y < this.rows ? this.scr[y] : null;
@@ -551,13 +575,86 @@ export class Relay {
       }
       return r.vmap[x];
     };
-    const text = buf.toString('latin1').replace(INPUT_SEQ, (m, intro, params, key, b, x, y, end, cb, cx, cy) => {
+    const text = buf.toString('latin1').replace(INPUT_SEQ, (m, intro, params, key, b, x, y, end, cb, cx, cy, code, shifted, rest) => {
+      if (code !== undefined) return this.keyFlags[this.keyFlags.length - 1] & 4 ? withBaseKey(m, code, shifted, rest) : m;
       if (key) return flip ? `\x1b${intro}${params}${key === 'C' ? 'D' : 'C'}` : m;
+      if (this.pi && (b & 99) === 35 && Number(x) === this.cols) return m;
       if (b !== undefined) return `\x1b[<${b};${column(Number(x) - 1, Number(y) - 1) + 1};${y}${end}`;
       const nx = column(cx.charCodeAt(0) - 33, cy.charCodeAt(0) - 33) + 33;
       return nx < 256 ? `\x1b[M${cb}${String.fromCharCode(nx)}${cy}` : m;
     });
     return Buffer.from(text, 'latin1');
+  }
+
+  _typed(from) {
+    this.frames = null;
+    const frame = this._frame(this.y);
+    if (!this.pi || !frame || !frame.tight || !this._typesAt(this.scr[this.y])) return null;
+    return from[0] > frame.top && from[0] < frame.end ? { top: frame.top + 1, end: frame.end - 1 } : null;
+  }
+
+  erased({ from, to, clicks }) {
+    const box = this._typed(from);
+    if (!box) return '';
+    const { cols, scr } = this;
+    const [low, high] = [box.top * cols, (box.end + 1) * cols - 1];
+    const lit = (k) => k >= low && k <= high && Boolean(scr[Math.floor(k / cols)].at[k % cols].st.v);
+    const place = ([y, x]) => Math.max(low, Math.min(high, y * cols + Math.max(0, Math.min(cols - 1, x))));
+    const caret = place([this.y, this._caretAt(scr[this.y])]);
+    const [p, q] = [place(from), place(to)].sort((m, n) => m - n);
+    let a = [p, q].find((k) => lit(k) && k !== caret) ?? -1;
+    for (let k = low; k <= high && a < 0; k++) if (lit(k) && k !== caret) a = k;
+    if (a < 0) a = clicks > 1 && lit(caret) ? caret : -1;
+    if (a < 0) return '';
+    let z = a;
+    const beside = (k, step) => {
+      if (lit(k + step)) return k + step;
+      let far = k + step;
+      while (far >= low && far <= high && !lit(far) && scr[Math.floor(far / cols)].ch[far % cols] === ' ' && Math.abs(far - k) < 9) far += step;
+      return lit(far) && Math.abs(Math.floor(far / cols) - Math.floor(k / cols)) === 1 ? far : -1;
+    };
+    for (let k = beside(a, -1); k >= 0; k = beside(a, -1)) a = k;
+    for (let k = beside(z, 1); k >= 0; k = beside(z, 1)) z = k;
+    if (clicks < 2 && a === caret && p > caret) a++;
+    if (clicks < 2 && z === caret && q < caret) z--;
+    const at = (k) => [Math.floor(k / cols) - box.top, k % cols];
+    const found = eraseSelection(scr.slice(box.top, box.end + 1).map((r) => r.ch), at(a), at(z), caret % cols);
+    if (!found) return '';
+    return this._clickOnce(box, clicks, found.at[0] + box.top, found.at[1]) + '\x1b[3~'.repeat(found.ahead) + '\x7f'.repeat(found.back);
+  }
+
+  unselected({ from, clicks }) {
+    const box = this._typed(from);
+    return box ? this._clickOnce(box, clicks, this.y, this.x) : '';
+  }
+
+  word([y, x]) {
+    return this.scr[y] ? wordAt(this.scr[y].ch, x) : [x, x + 1];
+  }
+
+  released(at, clicks) {
+    const x = at[1];
+    if (clicks < 2 || !this._typed(at)) return x;
+    const [a, z] = clicks === 2 ? this.word(at) : [0, this.cols];
+    return x === a && z > a + 1 ? x + 1 : x;
+  }
+
+  _clickOnce(box, clicks, y, x) {
+    return (clicks > 1 ? this._clickAt(box.top - 1, 0) : '') + this._clickAt(y, x);
+  }
+
+  _clickAt(y, x) {
+    const at = `\x1b[<0;${Math.min(this.cols, x + 1)};${y + 1}`;
+    return `${at}M${at}m`;
+  }
+
+  _caretAt(row) {
+    if (this.pi) for (const d of [0, -1, 1, -2, 2, -3, 3]) if (row.at[this.x + d] && row.at[this.x + d].st.v) return this.x + d;
+    return this.x;
+  }
+
+  _typesAt(row) {
+    return this.caret || Boolean(row.at[this._caretAt(row)].st.v);
   }
 
   panelShown() {
@@ -583,13 +680,109 @@ export class Relay {
 
   _info(row) {
     const ch = textOf(row);
-    if (!this.memo) return rowInfo(ch);
+    if (!this.memo) return this.pi ? this._piInfo(row, ch) : rowInfo(ch);
     let info = this.memo.get(ch);
     if (!info) {
-      info = rowInfo(ch);
+      info = this.pi ? this._piInfo(row, ch) : rowInfo(ch);
       this.memo.set(ch, info);
     }
     return info;
+  }
+
+  _piInfo(row, ch) {
+    const own = this._uncovered(row, ch);
+    const quote = quoteOf(own, own.length);
+    if (!quote) return rowInfo(own);
+    const inside = own === ch ? own.slice() : own;
+    for (const x of quote.bars) inside[x] = ' ';
+    return { ...rowInfo(inside), quote };
+  }
+
+  _uncovered(row, ch) {
+    const { tops, bar } = layersOf(row.ch, row.cuts);
+    const hidden = ch === row.ch ? tops : [];
+    if (!hidden.length && bar < 0) return ch;
+    const own = ch.slice();
+    if (bar >= 0) own[ch === row.ch ? bar : this.cols - 1] = ' ';
+    for (const [a, b] of hidden) own.fill(' ', a, b);
+    return own;
+  }
+
+  _frame(y) {
+    this.frames ??= new Map();
+    if (this.frames.has(y)) return this.frames.get(y);
+    const line = (k) => isBorder(this.scr[k].ch);
+    let top = y;
+    while (top >= 0 && !line(top)) top--;
+    let end = y;
+    while (end < this.rows && !line(end)) end++;
+    let frame = null;
+    if (top >= 0 && top < end) {
+      let last = true;
+      for (let k = end + 1; k < this.rows && last; k++) last = !line(k);
+      const foot = end === this.rows;
+      const tight = !foot && (this._info(this.scr[top + 1]).kind !== 'blank' || (this.y > top && this.y < end && this._typesAt(this.scr[this.y]) && !isField(this.scr[this.y].ch)));
+      frame = { top, end, foot, tight, ask: last && !tight && !foot ? this._choices(top, end) : foot ? this._menu(top) : null };
+    }
+    for (let k = top + 1; k < end; k++) this.frames.set(k, frame);
+    this.frames.set(y, frame);
+    return frame;
+  }
+
+  _menu(top) {
+    let z = top;
+    let points = false;
+    while (z + 1 < this.rows) {
+      const { ch } = this.scr[z + 1];
+      const point = pointerAt(ch) >= 0;
+      if (!point && (ch[0] === '' || !isSpace(ch[0]) || !isSpace(ch[1]) || ch.every(isSpace))) break;
+      points = points || point;
+      z++;
+    }
+    return points ? { a: top + 1, z } : null;
+  }
+
+  _choices(top, end) {
+    const filled = (k) => k > top && k < end && this._info(this.scr[k]).kind !== 'blank';
+    for (let k = top + 1; k < end; k++) {
+      if (pointerAt(this.scr[k].ch) < 0) continue;
+      let [a, z] = [k, k];
+      while (filled(a - 1)) a--;
+      while (filled(z + 1)) z++;
+      return { a, z };
+    }
+    for (let k = top + 1; k < end; k++) {
+      const { ch, at } = this.scr[k];
+      if (isField(ch) && at.some((c) => c.st.v)) return { a: k, z: k };
+    }
+    return null;
+  }
+
+  _piWant(y, me) {
+    if (me.quote && me.kind === 'blank') return this._quoteWant(y, me.quote);
+    const frame = this._frame(y);
+    if (!frame) return null;
+    if (frame.tight || frame.foot) return 0;
+    const { ask } = frame;
+    if (!ask || y < ask.a || y > ask.z) return null;
+    for (let k = frame.top + 1; k < ask.a; k++) if (rowDir(this.scr[k]) === 1) return 1;
+    return null;
+  }
+
+  _quoteWant(y, quote) {
+    if (this._walled(y, quote)) return 0;
+    const near = (k) => (k >= 0 && k < this.rows ? this._info(this.scr[k]) : BLANK_ROW);
+    if (near(y - 1).quote) return near(y - 1).kind === 'blank' ? this.scr[y - 1].ctx : rowDir(this.scr[y - 1]);
+    let k = y + 1;
+    while (near(k).quote && near(k).kind === 'blank') k++;
+    return near(k).quote && readsRtl(textOf(this.scr[k])) ? 1 : 0;
+  }
+
+  _walled(y, quote) {
+    return framed((k) => {
+      const r = this._rowAt(k);
+      return r && r.ch;
+    }, y, quote.bars[0]);
   }
 
   _textCol(k) {
@@ -601,8 +794,8 @@ export class Relay {
 
   _prompt() {
     if (!this.box) {
-      const rows = this._typingRows();
-      this.box = rows.size > 1 && this._typed(rows) ? rows : new Set();
+      const rows = this.pi ? new Set() : this._typingRows();
+      this.box = rows.size > 1 && this._prompted(rows) ? rows : new Set();
     }
     return this.box;
   }
@@ -610,16 +803,18 @@ export class Relay {
   _want(y) {
     const row = this.scr[y];
     const me = this._info(row);
+    const own = this.pi ? this._piWant(y, me) : null;
+    if (own !== null) return own;
     let want = 0;
     if (me.kind === 'list') want = this._listWant(y, me);
     else if (me.kind === 'text' && !me.rtl && !me.head) want = this._wrapWant(y, me);
     else if (me.kind === 'text' && !me.head) want = this._lost(y) ? -1 : 0;
-    if (want < 0) want = this.known.get(row.ch.join('')) || 0;
-    else if (want) this._remember(row);
+    if (want < 0) want = this.known.get(this._key(row)) || 0;
+    else if (want || (this.pi && me.kind === 'list')) this._remember(row, want);
     return want && this._prompt().has(y) ? 0 : want;
   }
 
-  _typed(rows) {
+  _prompted(rows) {
     for (const k of [...rows].sort((a, b) => a - b)) {
       const r = this.scr[k];
       if (this._info(r).kind === 'blank') continue;
@@ -628,9 +823,13 @@ export class Relay {
     return false;
   }
 
-  _remember(row) {
+  _remember(row, want = 1) {
     if (this.known.size > 4000) this.known.clear();
-    this.known.set(row.ch.join(''), 1);
+    this.known.set(this._key(row), want);
+  }
+
+  _key(row) {
+    return (this.pi ? this._uncovered(row, row.ch) : row.ch).join('');
   }
 
   _para(k) {
@@ -687,6 +886,8 @@ export class Relay {
     }
     if ((at ?? sib) === null) {
       if (!top) return 0;
+      const before = this.pi ? this.known.get(this._key(this.scr[y])) : undefined;
+      if (before !== undefined) return before;
       if (!this._below(y, me)) return -1;
     } else {
       const p = this._para(at ?? sib);
@@ -721,7 +922,7 @@ export class Relay {
       const col = q.kind === 'list' ? q.m : q.c;
       if (col < me.m || (col === me.m && q.kind !== 'list')) break;
       const w = wordStats(textOf(this.scr[k]), q.kind === 'list' ? q.t : q.c);
-      if (w.fa) fa++;
+      if (w.fa && (!this.pi || w.r >= w.l || w.n <= 8)) fa++;
       else if (w.n) other++;
     }
     return fa > other;
@@ -731,7 +932,7 @@ export class Relay {
     const a = this._rowAt(y - 1);
     if (this._lost(y)) return -1;
     if (!a.shown || a.dir !== 1 || this._textCol(y - 1) !== me.c) return 0;
-    if (this._info(a).end + 1 + me.word <= a.ch.length) return 0;
+    if (this._info(a).end + 1 + me.word <= a.ch.length - (this.pi ? 1 : 0)) return 0;
     const p = this._para(y - 1);
     if (!p) return 0;
     const own = wordStats(textOf(this.scr[y]), me.c, p.st);
@@ -840,6 +1041,7 @@ export class Relay {
       }
     }
     while (i < n) {
+      this.tok++;
       const c = s.charCodeAt(i);
       let len = 1;
       let pass = PASS;
@@ -951,12 +1153,21 @@ export class Relay {
   }
 
   _osc(body) {
+    if (this.guess && isPiTitle(body)) this._asPi();
     if (!body.startsWith('8;')) return;
     const k = body.indexOf(';', 2);
     if (k < 0) return;
     const uri = body.slice(k + 1);
     this.link = uri ? `${body.slice(2, k)};${uri}` : null;
     this.cell = withLink(this.attr, this.link);
+    if (this.pi && !uri && this.nil === this.tok - 1) (this.scr[this.y].cuts ??= []).push(this.wrap ? this.cols : this.x);
+  }
+
+  _asPi() {
+    this.pi = true;
+    this.guess = false;
+    this.dirty = true;
+    for (const row of this.scr) if (held(row)) row.dirty = true;
   }
 
   _goto(y, x) {
@@ -1136,6 +1347,7 @@ export class Relay {
   _put(row, x, ch, w, iw = w) {
     this._before(row);
     const cols = this.cols;
+    if (row.cuts && x < row.cuts[row.cuts.length - 1]) row.cuts = row.base = null;
     if (row.ch[x] === '' && x > 0 && (!this.run || (this.insert && iw))) row.ch[x - 1] = ' ';
     if (this.insert && iw) {
       row.ch.splice(x, 0, ...new Array(iw).fill(' '));
@@ -1181,6 +1393,7 @@ export class Relay {
       row.cmap = null;
       row.tlen = 0;
       row.wrapped = false;
+      row.cuts = row.base = null;
       return;
     }
     a = Math.max(0, a);
@@ -1221,7 +1434,7 @@ export class Relay {
         const row = this.scr[k];
         if (this.scr === this.main) {
           this.memo = new Map();
-          this.box = null;
+          this.box = this.frames = null;
           if (this._needsDraw(row) || this._want(k) !== row.ctx) {
             this.inj += this._open() + this._drawRow(row, k, this.gone) + this._close() + this._goto(this.y, this.x) + (this.frame ? '' : '\x1b[?2026l');
             this.tw = false;
@@ -1501,9 +1714,13 @@ export class Relay {
       if (final === 'n') this._sync();
       return PASS;
     }
-    if (priv) return PASS;
+    if (priv) {
+      if (final === 'u') this._keyMode(priv, body);
+      return PASS;
+    }
     if (final !== 'm' && final !== 'h' && final !== 'l' && final !== 'n' && final !== 'q' && final !== 't') this.over = false;
     if (final === 'm') {
+      if (body === '' || body === '0') this.nil = this.tok;
       this.attr = applySgr(this.attr, body);
       this.cell = withLink(this.attr, this.link);
       return PASS;
@@ -1717,6 +1934,18 @@ export class Relay {
     }
   }
 
+  _keyMode(priv, body) {
+    const [flags, how] = body.split(';').map((v) => parseInt(v, 10) || 0);
+    const stack = this.keyFlags;
+    if (priv === '<') stack.length = Math.max(0, stack.length - (flags || 1));
+    else if (priv === '>') stack.push(flags);
+    else {
+      const now = stack.pop() || 0;
+      stack.push(how === 2 ? now | flags : how === 3 ? now & ~flags : flags);
+    }
+    if (stack.length > 32) stack.shift();
+  }
+
   _moved(shift = true) {
     if (shift && this.origin) this.y = Math.min(this.bot, Math.max(this.top, this.top + this.y));
     this.wrap = false;
@@ -1735,6 +1964,9 @@ export class Relay {
           break;
         case '7':
           this.autowrap = on;
+          break;
+        case '25':
+          this.caret = on;
           break;
         case '2026':
           this.inj += this._flush();
@@ -1792,7 +2024,7 @@ export class Relay {
       this.dirty = false;
       this.moved = false;
       this.memo = new Map();
-      this.box = null;
+      this.box = this.frames = null;
       const ty = this.ty;
       const open = this._open();
       if (this.visual) {
@@ -1813,7 +2045,7 @@ export class Relay {
       else { this.drawing = false; this.ty = ty; }
     }
     let cx = this.x;
-    if (cur.shown && cur.cmap) cx = cur.cmap[this.x];
+    if (cur.shown && cur.cmap) cx = cur.cmap[this._caretAt(cur)];
     if (!body && ((!this.desync && cx === this.x) || this.parked === this.y * 65536 + cx)) return '';
     let s = body;
     s += this._place(cx);
@@ -1859,6 +2091,7 @@ export class Relay {
 
   _openViews() {
     const views = [];
+    if (this.pi) return views;
     for (let y = 0; y < this.rows; y++) {
       const x = this.scr[y].ch.lastIndexOf('\u2715');
       if (x > 3) views.push(...this._windowAt(y, x));
@@ -2024,7 +2257,7 @@ export class Relay {
       dat = dat.slice();
       this._mark(y, dat, row.shown ? row.lmap : null);
     }
-    const [cells, end] = emitCells(dch, dat, this.cols, this.ltrMarks, this.stripOverflowMarks);
+    const [cells, end] = emitCells(dch, dat, this.cols, this.ltrMarks);
     row.tlen = end;
     return this._goto(y, 0) + cells;
   }
@@ -2034,6 +2267,115 @@ export class Relay {
   }
 
   _layRow(row, y, above) {
+    const { tops, bar } = this.pi ? layersOf(row.ch, row.cuts) : UNCOVERED;
+    if (bar >= 0 && bar < this.cols - 1 && rowHasRtl(row)) return this._layBarred(row, y, above, bar);
+    if (tops.length) return this._layUnder(row, y, above, tops);
+    row.base = null;
+    if (this.pi && rowHasRtl(row)) {
+      row.under = [row.ch.slice(), row.at.slice()];
+      if (bar >= 0) row.under[0][bar] = ' ';
+    }
+    return this._layAlone(row, y, above);
+  }
+
+  _layBarred(row, y, above, bar) {
+    const { ch, at, cuts } = row;
+    const end = this.cols - 1;
+    row.ch = ch.slice();
+    row.at = at.slice();
+    [row.ch[bar], row.ch[end]] = [' ', ch[bar]];
+    [row.at[bar], row.at[end]] = [at[end], at[bar]];
+    row.cuts = cuts.filter((x) => x < bar).concat(end, end + 1);
+    try {
+      return this._layRow(row, y, above);
+    } finally {
+      row.ch = ch;
+      row.at = at;
+      row.cuts = cuts;
+    }
+  }
+
+  _layUnder(row, y, above, tops) {
+    const { ch, at } = row;
+    const cols = this.cols;
+    const covered = (x) => tops.some(([a, b]) => x >= a && x < b);
+    const under = row.under && ch.every((c, x) => covered(x) || x === cols - 1 || c === row.under[0][x]) ? row.under : null;
+    const own = ch.slice();
+    const look = at.slice();
+    const rooms = [];
+    for (const [a, b] of tops) {
+      const solid = isBox(ch[a]);
+      const fill = bceOf(at[a > 0 ? a - 1 : Math.min(b, cols - 1)]);
+      for (let x = a; x < b; x++) {
+        own[x] = under && !solid ? under[0][x] : ' ';
+        look[x] = under && !solid ? under[1][x] : fill;
+      }
+      if (solid) rooms.push([a, b]);
+    }
+    wholeGlyphs(own);
+    const inside = this.y === y && this.scr[y] === row && covered(this.x);
+    row.ch = own;
+    row.at = look;
+    row.rooms = rooms.length ? rooms : null;
+    this.veiled = inside;
+    let out;
+    try {
+      out = this._layAlone(row, y, above);
+    } finally {
+      row.ch = ch;
+      row.at = at;
+      row.rooms = null;
+      this.veiled = false;
+    }
+    row.base = own;
+    const laid = tops.map(([a, b]) => (hasRtlText(ch, a, b) ? this._layOver(row, y, a, b) : null));
+    if (!row.shown && !laid.some(Boolean)) return [ch, at];
+    const dch = out[0].slice();
+    const dat = out[1].slice();
+    if (!row.shown) {
+      row.shown = row.rtl = true;
+      row.dir = 0;
+      row.b0 = -1;
+      row.segs = [];
+      row.lch = own;
+      row.halves = null;
+      row.cmap = Int16Array.from({ length: cols + 1 }, (_, x) => x);
+      row.vmap = Int16Array.from({ length: cols }, (_, x) => x);
+      row.lmap = row.vmap.slice();
+    }
+    tops.forEach(([a, b], k) => {
+      const top = laid[k];
+      for (let x = a; x < b; x++) {
+        dch[x] = top ? top.ch[x - a] : ch[x];
+        dat[x] = top ? top.at[x - a] : at[x];
+        row.vmap[x] = top ? a + top.row.vmap[x - a] : x;
+        row.lmap[x] = x;
+      }
+      if (!top) row.segs.unshift({ a, b, dir: 0 });
+      else if (top.row.segs.length) row.segs.unshift(...top.row.segs.map((g) => ({ a: a + g.a, b: a + g.b, dir: g.dir })));
+      else row.segs.unshift({ a, b, dir: top.row.dir });
+      if (inside && this.x >= a && this.x < b) row.cmap[this.x] = top ? a + top.row.cmap[this.x - a] : this.x;
+    });
+    wholeGlyphs(dch);
+    row.cmapX = this.y === y ? this.x : -1;
+    return [dch, dat];
+  }
+
+  _layOver(row, y, a, b) {
+    const sub = new Relay({ cols: b - a, rows: 1, markCells: this.markCells, pi: false });
+    const own = sub.scr[0];
+    for (let x = a; x < b; x++) {
+      own.ch[x - a] = row.ch[x];
+      own.at[x - a] = row.at[x];
+    }
+    const here = this.y === y && this.x >= a && this.x < b;
+    sub.y = here ? 0 : -1;
+    sub.x = here ? this.x - a : 0;
+    const [ch, at] = sub._layRow(own, 0, null);
+    return own.shown ? { ch, at, row: own } : null;
+  }
+
+  _layAlone(row, y, above) {
     const ctx = this.scr[y] === row ? this._want(y) : 0;
     row.dirty = false;
     row.ctx = ctx;
@@ -2198,7 +2540,7 @@ export class Relay {
 
   _drawRtl(row, y, above) {
     const cols = this.cols;
-    const bar = chipBar(row.ch, row.at, cols, this.visual);
+    const bar = this.pi ? null : chipBar(row.ch, row.at, cols, this.visual);
     const src = bar && this.visual ? chipSource(row.ch, row.at, cols, bar) : this.visual && this.scr[y] === row ? this._table(row, y) : null;
     const lay = src || row;
     const dch = lay.ch.slice();
@@ -2212,8 +2554,7 @@ export class Relay {
       lmap[x] = x;
     }
     const maps = { cmap, vmap, lmap, lch: lay.ch.slice(), segs: [], halves: null };
-    const cursorX = this.y === y && this.scr[this.y] === row ? this.x : -1;
-    let a = 0;
+    const cursorX = this.y === y && this.scr[this.y] === row && !this.veiled ? this._caretAt(row) : -1;
     const below = this.visual && this.scr[y] === row && y + 1 < this.rows ? this.scr[y + 1] : null;
     const keep = this.visual && row.was && row.was.length === cols && row.x0 > 0 && lettersOf(row.was) === lettersOf(row.ch) ? row.x0 : -1;
     row.was = this.visual ? row.ch.slice() : null;
@@ -2224,24 +2565,28 @@ export class Relay {
     row.soft = false;
     const here = this.scr[y] === row;
     row.rails = null;
-    if (here) for (let x = 0; x < cols; x++) if (isRail(row.ch[x])) (row.rails ??= []).push([x, this._scrollbar(y, x)]);
-    if (!this.visual && here && row.ch.some((c) => c.length > 1 && c.includes('\u200c'))) this.words.learn(row.ch.join(''));
+    if (here && !this.pi) for (let x = 0; x < cols; x++) if (isRail(row.ch[x])) (row.rails ??= []).push([x, this._scrollbar(y, x)]);
+    if (!this.visual && !this.pi && here && row.ch.some((c) => c.length > 1 && c.includes('\u200c'))) this.words.learn(row.ch.join(''));
     const blank = (x) => blankCell(lay.ch[x], lay.at[x]);
-    const edge = !src && !bar && cols > 2 && blank(cols - 2) && (isEdge(lay.ch[cols - 1]) || (isArrow(lay.ch[cols - 1]) && blank(cols - 3)));
+    const barred = this.pi && layersOf(row.ch, row.cuts).bar === cols - 1;
+    const edge = barred || (!src && !bar && cols > 2 && blank(cols - 2) && (isEdge(lay.ch[cols - 1]) || (isArrow(lay.ch[cols - 1]) && blank(cols - 3))));
+    const extra = this.pi && here ? this._piLook(row, y, edge ? cols - 1 : cols) : null;
+    if (extra && extra.quote && extra.quote.from < 0) return this._loneBars(row, extra.quote, edge, dch, dat, maps, cursorX);
+    const bars = extra && extra.quote ? extra.quote.bars : [];
     if (bar) for (const c of bar) layoutSegment(row, c.a, c.b, false, dch, dat, maps, cursorX, null, null, cols, this.visual, this.markCells, src, this.drawn, false, 0, true);
-    else for (let x = 0; x <= cols; x++) {
-      if (x < cols && !isColumnRule(lay.ch[x]) && !(edge && x === cols - 1) && !(here && isRail(lay.ch[x]) && this._scrollbar(y, x))) continue;
+    else for (const [from, to] of roomsBeside(row.rooms, cols)) for (let x = from, a = from; x <= to; x++) {
+      if (x < to && (!isColumnRule(lay.ch[x]) || bars.includes(x)) && !(edge && x === cols - 1) && !(here && !this.pi && isRail(lay.ch[x]) && this._scrollbar(y, x))) continue;
       if (x > a) {
-        const whole = a === 0 && (x === cols || (edge && x === cols - 1));
-        const cell = !whole && above && above.segs ? above.segs.find((g) => g.a === a && g.b === x) : null;
-        const railed = here && x < cols && this._scrollbar(y, x);
+        const whole = a === 0 && (x === to || (edge && x === cols - 1));
+        const cell = !whole && above && above.shown && above.segs ? above.segs.find((g) => g.a === a && g.b === x) : null;
+        const railed = here && !this.pi && x < cols && this._scrollbar(y, x);
         let wall = x;
         if (railed) do wall++; while (wall < cols && isSpace(lay.ch[wall]));
         const walled = !whole && a > 0 && isColumnRule(lay.ch[a - 1]);
         const inner = this.visual && !src && !whole && a > 0 && here && (wall < cols ? this._boxed(y, a - 1, wall + 1) : a === 1);
         const bar = walled && (wall === cols || (edge && wall === cols - 1));
         const para = this.visual && !src && (whole || bar) && here ? this._paragraph(y, a, x, whole) : null;
-        layoutSegment(row, a, x, whole, dch, dat, maps, cursorX, whole ? above : cell, whole ? below : null, cols, this.visual, this.markCells, src, this.drawn, inner, whole ? row.ctx : 0, false, whole ? keep : -1, para, here ? this._mend(y, a, x) : null);
+        layoutSegment(row, a, x, whole, dch, dat, maps, cursorX, whole ? above : cell, whole ? below : null, whole && x < cols - 1 ? x : cols, this.visual, this.markCells, src, this.drawn, inner, whole ? row.ctx : 0, false, whole ? keep : -1, para, here ? this._mend(y, a, x) : null, extra);
       }
       a = x + 1;
     }
@@ -2252,21 +2597,91 @@ export class Relay {
       vmap[cols - 1] = cols - 1;
       lmap[cols - 1] = cols - 1;
     }
+    return this._kept(row, dch, dat, maps, cursorX);
+  }
+
+  _kept(row, dch, dat, maps, cursorX) {
     row.segs = maps.segs;
-    row.cmap = cmap;
-    row.vmap = vmap;
-    row.lmap = lmap;
+    row.cmap = maps.cmap;
+    row.vmap = maps.vmap;
+    row.lmap = maps.lmap;
     row.lch = maps.lch;
     row.halves = maps.halves;
-    row.cmapX = cursorX;
+    row.cmapX = cursorX < 0 ? -1 : this.x;
     return [dch, dat];
+  }
+
+  _loneBars(row, quote, edge, dch, dat, maps, cursorX) {
+    const last = this.cols - 1 - (edge && quote.bars[0] === 0 ? 1 : 0);
+    if (row.ctx === 1) {
+      const looks = quote.bars.map((x) => row.at[x]);
+      for (const x of quote.bars) {
+        dch[x] = ' ';
+        dat[x] = row.at[last - x];
+      }
+      quote.bars.forEach((x, k) => {
+        dch[last - x] = row.ch[x];
+        dat[last - x] = looks[k];
+        maps.vmap[last - x] = x;
+        maps.vmap[x] = last - x;
+      });
+      row.dir = 1;
+    }
+    return this._kept(row, dch, dat, maps, cursorX);
+  }
+
+  _piLook(row, y, end) {
+    const quote = quoteOf(row.ch, end);
+    const frame = this._frame(y);
+    const { ask = null, foot = false } = frame || {};
+    const listed = Boolean(ask) && y >= ask.a && y <= ask.z;
+    return {
+      quote: quote && !this._walled(y, quote) ? quote : null,
+      told: (y > 0 && isBorder(this.scr[y - 1].ch)) || this._opensMessage(y),
+      turn: listed && pointerAt(row.ch) >= 0,
+      gap: listed ? 2 : 3,
+      name: foot ? nameAt(row.ch, end) : -1,
+    };
+  }
+
+  _opensMessage(y) {
+    const paper = (k) => (k >= 0 ? this.scr[k].at[0].st.bg : undefined);
+    return Boolean(paper(y)) && paper(y - 1) === paper(y) && paper(y - 2) !== paper(y) && this._info(this.scr[y - 1]).kind === 'blank';
   }
 }
 
-const C1_INTRO = new Set([0x9b, 0x9d, 0x90, 0x98, 0x9e, 0x9f]);
+const UNCOVERED = { tops: [], bar: -1 };
 
-const isBox = (ch) => ch >= '\u2500' && ch <= '\u257f';
-const isJunction = (ch) => isBox(ch) && !'\u2500\u2501\u2550\u2504\u2505\u2508\u2509\u254c\u254d\u2574\u2576\u2578\u257a'.includes(ch);
+const isField = (ch) => ch[0] === '>' && isSpace(ch[1]);
+
+function roomsBeside(taken, cols) {
+  if (!taken) return [[0, cols]];
+  const rooms = [];
+  let from = 0;
+  for (const [a, b] of taken) {
+    if (a > from) rooms.push([from, a]);
+    from = b;
+  }
+  if (from < cols) rooms.push([from, cols]);
+  return rooms;
+}
+
+function wholeGlyphs(ch) {
+  for (let x = 0; x < ch.length; x++) {
+    const wide = ch[x] !== '' && cpWidth(ch[x].codePointAt(0)) === 2;
+    if (wide && ch[x + 1] !== '') ch[x] = ' ';
+    else if (wide) x++;
+    else if (ch[x] === '') ch[x] = ' ';
+  }
+}
+
+function readsRtl(ch) {
+  const cps = [];
+  for (const c of ch) if (c !== '') cps.push(c.codePointAt(0));
+  return cps.some(isRtlText) && (paragraphLevel(cps) === 1 || leansRtl(cps));
+}
+
+const C1_INTRO = new Set([0x9b, 0x9d, 0x90, 0x98, 0x9e, 0x9f]);
 
 function isRule(row, cols, mark = '\u2500') {
   if (!row) return false;
@@ -2287,7 +2702,7 @@ function rowHasRtl(row) {
 }
 
 const rowDir = (row) => (row.shown && row.dir === 1 ? 1 : 0);
-const textOf = (row) => (row.shown && !row.dirty && row.lch && row.lch.length === row.ch.length ? row.lch : row.ch);
+const textOf = (row) => (row.dirty ? row.ch : row.shown && row.lch && row.lch.length === row.ch.length ? row.lch : row.base || row.ch);
 
 const LIST_MARK = /^(?:[-*+\u2022\u25e6\u25aa\u2023\u2043]|\d{1,4}[.)]|[a-z][.)]|[ivxl]{2,6}[.)])$/;
 const SPIN_WORD = /^\p{Lu}/u;
@@ -2449,16 +2864,11 @@ function hasRtlText(ch, a, b) {
   return false;
 }
 
-const isColumnRule = (ch) => ch === '│' || ch === '┃' || ch === '║' || ch === '┆' || ch === '┊';
-const isEdge = (ch) => isColumnRule(ch) || (ch >= '\u2580' && ch <= '\u259f');
 const isUp = (ch) => ch === '\u2191' || ch === '\u25b2';
 const isDown = (ch) => ch === '\u2193' || ch === '\u25bc';
 const isArrow = (ch) => isUp(ch) || isDown(ch);
 const isRail = (ch) => isArrow(ch) || (isEdge(ch) && !isColumnRule(ch));
 
-const isSpace = (ch) =>
-  ch === ' ' || ch === '\u00a0' || ch === '\u3000' || ch === '\u202f' ||
-  ch === '\u205f' || (ch >= '\u2000' && ch <= '\u200a');
 const WORDISH = /[\p{L}\p{N}_/.\-+~\\]/u;
 const wordKind = (c) => (!c || isSpace(c[0]) ? 0 : WORDISH.test(String.fromCodePoint(c.codePointAt(0))) ? 1 : 2);
 const blankCell = (ch, at) => isSpace(ch) && !at.visible;
@@ -2570,7 +2980,7 @@ function undoLine(cps, guess, hint = null) {
 
 const NESTED = /^(?:[a-z]|ii|iii|iv|vi|vii|viii|ix|xi|xii)$/;
 
-function leadOf(ch, at, a, b, loose = false, fill = null) {
+function leadOf(ch, at, a, b, loose = false, fill = null, quote = null) {
   const base = (x) => (ch[x] === '' ? 0x20 : ch[x].codePointAt(0));
   const blank = (x) => (loose ? isSpace(ch[x]) : blankCell(ch[x], at[x]) || (at[x] === fill && isSpace(ch[x])));
   const markerEnd = (k) => {
@@ -2594,7 +3004,7 @@ function leadOf(ch, at, a, b, loose = false, fill = null) {
   };
   let m0 = a;
   while (m0 < b && blank(m0)) m0++;
-  let j = markerEnd(m0);
+  let j = quote ? quote.bars[quote.bars.length - 1] + 1 : markerEnd(m0);
   let b0 = m0;
   if (j > m0 && j < b && blank(j)) {
     b0 = j;
@@ -2610,6 +3020,7 @@ function leadOf(ch, at, a, b, loose = false, fill = null) {
   return [m0, j, b0];
 }
 
+const BACK = 0x2190;
 const PROMPT = '\u276f';
 const COMMAND = /^\/[A-Za-z][\w:-]*$/;
 
@@ -2896,8 +3307,9 @@ function brokenAfter(units, mend) {
   return new Set(mend(text).map((i) => of[i]));
 }
 
-function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, cols, visual = false, markCells = false, src = null, epoch = -2, inner = false, ctx = 0, tight = false, keep = -1, para = null, mend = null) {
+function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, cols, visual = false, markCells = false, src = null, epoch = -2, inner = false, ctx = 0, tight = false, keep = -1, para = null, mend = null, extra = null) {
   const { cmap, vmap, lmap, lch } = maps;
+  const look = whole ? extra : null;
   let ch = src ? src.ch : row.ch;
   let at = src ? src.at : row.at;
   let org = src ? src.org : null;
@@ -2906,7 +3318,7 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
   let level = -1;
   const base = (x) => (ch[x] === '' ? 0x20 : ch[x].codePointAt(0));
   const lit = highlightOf(ch, at, a, b);
-  let [m0, j, b0] = leadOf(ch, at, a, b, false, lit);
+  let [m0, j, b0] = leadOf(ch, at, a, b, false, lit, look && look.quote);
   let b1 = b;
   while (b1 > b0 && blankCell(ch[b1 - 1], at[b1 - 1])) b1--;
   const e1 = b1;
@@ -3059,6 +3471,7 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
   if (pl === 0 && !fixed && above && above.dir === 1 && (!whole || (above.shown && above.b0 === b0))) pl = 1;
   if (pl === 0 && !fixed && leansRtl(probe)) pl = 1;
   if (pl === 0 && !fixed && ctx) pl = 1;
+  if (look && look.name >= 0) pl = 0;
   if (whole) { row.dir = pl; row.b0 = b0; }
   else maps.segs.push({ a, b, dir: pl });
 
@@ -3078,9 +3491,16 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
   const bidiCps = [];
   const bidiAt = [];
   const marked = pl === 1 && b0 > m0 ? j : -1;
-  const [told, said] = pl === 1 && whole ? commandAt(ch, m0, b1) : [-1, -1];
+  let [told, said] = pl === 1 && whole ? commandAt(ch, m0, b1) : [-1, -1];
+  if (look && look.told && pl === 1 && told < 0) {
+    said = commandEnd(ch, m0, b1);
+    if (said > 0) told = m0;
+  }
+  const gaps = look ? gapsIn(ch, b0, b1, look.gap) : null;
+  const name = look && look.name >= 0 && readsRtl(ch.slice(look.name, b1)) ? look.name : -1;
   for (const u of units) {
     at0.push(cps.length);
+    if (u.x === name) bidiCps.push(0x2067);
     if (u.x === marked || (turned && turned.has(u.x))) bidiCps.push(0x200f);
     if (u.x === told) bidiCps.push(0x2066);
     else if (said > 0 && u.x === said) bidiCps.push(0x2069);
@@ -3089,7 +3509,7 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
     for (const c of u.text) {
       const cp = c.codePointAt(0);
       cps.push(cp);
-      if (first || BIDI_FORMAT(cp)) bidiCps.push(cp);
+      if (first || BIDI_FORMAT(cp)) bidiCps.push(gaps && gaps.has(u.x) ? 0x09 : cp);
       first = false;
     }
     if (broken && broken.has(at0.length - 1)) cps.push(0x200c);
@@ -3112,7 +3532,7 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
     }
     if (isFormatChar(s) || cpWidth(s) === 0) continue;
     if (s === 0xfffd && k > 0 && k + 1 < units.length && isArabic(units[k - 1].cp) && isArabic(units[k + 1].cp)) { glyph[k] = ' '; continue; }
-    glyph[k] = String.fromCodePoint(levels[k] & 1 ? mirrorOf(s) : s) + tail;
+    glyph[k] = String.fromCodePoint(look && look.turn && pl === 1 && units[k].x === m0 ? BACK : levels[k] & 1 ? mirrorOf(s) : s) + tail;
   }
 
   let width = 0;
@@ -3195,21 +3615,9 @@ function layoutSegment(row, a, b, whole, dch, dat, maps, cursorX, above, below, 
   }
 }
 
-function countedColumns(ch, end, cols) {
-  let n = 0;
-  for (let x = 0; x < end; x++) {
-    const c = ch[x];
-    if (c === '') continue;
-    const cw = cpWidth(c.codePointAt(0));
-    n += cw === 0 || (cw === 2 && x === cols - 1) ? 1 : cw + [...c].length - 1;
-  }
-  return n;
-}
-
-function emitCells(ch, at, cols, ltrMarks = false, stripOverflowMarks = false) {
+function emitCells(ch, at, cols, ltrMarks = false) {
   let end = cols;
   while (end > 0 && blankCell(ch[end - 1], at[end - 1]) && at[end - 1] === DEFAULT_ATTR) end--;
-  const bare = stripOverflowMarks && countedColumns(ch, end, cols) > cols;
   let s = '';
   let cur = null;
   let link = null;
@@ -3229,7 +3637,6 @@ function emitCells(ch, at, cols, ltrMarks = false, stripOverflowMarks = false) {
     }
     const cw = cpWidth(c.codePointAt(0));
     if (cw === 0 || (cw === 2 && x === cols - 1)) c = ' ';
-    else if (bare) c = String.fromCodePoint(c.codePointAt(0));
     s += c;
     if (ltrMarks && needsLtrMark(c.codePointAt(0))) s += '\u200e';
     if (x + 2 < cols && ch[x + 1] === '') s += `\x1b[${x + 3}G`;

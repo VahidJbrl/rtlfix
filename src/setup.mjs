@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { join, dirname, delimiter, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import { AGENTS, ownAgents } from './agents.mjs';
 
 const PKG_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const PKG = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8'));
@@ -121,7 +122,7 @@ export function install(argv = []) {
     console.log(`\n  ${bin} is not on your PATH yet. Add it with:`);
     console.log(`    ${rcHint(bin)}`);
   }
-  console.log('\n  Next: rtlfix claude   or   rtlfix qwen');
+  console.log('\n  Next: rtlfix claude,   rtlfix qwen   or   rtlfix pi');
 }
 
 export function uninstall(argv = []) {
@@ -191,7 +192,7 @@ export async function doctor(argv = []) {
   }
   info('terminal', process.env.TERM_PROGRAM || process.env.TERMINAL_EMULATOR || process.env.TERM || 'unknown');
   if (process.env.RTLFIX_TUI) info('session', 'already running inside rtlfix');
-  for (const name of ['claude', 'qwen']) info(name, find(name) || 'not found');
+  for (const name of [...AGENTS, ...ownAgents()]) info(name, find(name) || 'not found');
   console.log('\n  Run `rtlfix demo` to see whether this terminal needs rtlfix.');
   if (bad) process.exitCode = 1;
 }

@@ -4,7 +4,7 @@
 
 **Persian, Arabic and Hebrew that read right in your terminal AI agent.**
 
-Claude Code, Qwen Code or any terminal program, in VS Code's integrated terminal<br>
+Claude Code, Qwen Code, Pi or any terminal program, in VS Code's integrated terminal<br>
 and every other terminal that cannot draw right-to-left text.
 
 [![CI](https://github.com/VahidJbrl/rtlfix/actions/workflows/ci.yml/badge.svg)](https://github.com/VahidJbrl/rtlfix/actions/workflows/ci.yml)
@@ -24,13 +24,13 @@ npm install -g github:VahidJbrl/rtlfix
 rtlfix claude
 ```
 
-That's all, on Linux, macOS, WSL and Windows. Use `rtlfix qwen` for Qwen Code, or `rtlfix tui <program>` for any other terminal program.
+That's all, on Linux, macOS, WSL and Windows. Use `rtlfix qwen` for Qwen Code, `rtlfix pi` for Pi, or `rtlfix tui <program>` for any other terminal program.
 
 Not sure whether your terminal needs it? Run `rtlfix demo`.
 
 <div dir="rtl">
 
-**به فارسی:** rtlfix متن فارسی، عربی و عبری را در ترمینال VS Code و ترمینال‌های مشابه درست نمایش می‌دهد: حروف به هم می‌چسبند، ترتیب کلمات درست می‌ماند، پرانتزها درست باز و بسته می‌شوند و متن از سمت راست شروع می‌شود. کافی است Claude Code یا Qwen Code را با دستور `rtlfix claude` یا `rtlfix qwen` اجرا کنید.
+**به فارسی:** rtlfix متن فارسی، عربی و عبری را در ترمینال VS Code و ترمینال‌های مشابه درست نمایش می‌دهد: حروف به هم می‌چسبند، ترتیب کلمات درست می‌ماند، پرانتزها درست باز و بسته می‌شوند و متن از سمت راست شروع می‌شود. کافی است Claude Code، Qwen Code یا Pi را با دستور `rtlfix claude`، `rtlfix qwen` یا `rtlfix pi` اجرا کنید.
 
 </div>
 
@@ -39,12 +39,12 @@ Not sure whether your terminal needs it? Run `rtlfix demo`.
 | | Without rtlfix | With rtlfix |
 |---|---|---|
 | **Letters** | Drawn one by one, never joined | Joined, the way Persian and Arabic are written |
-| **Word order** | Qwen Code and most programs: every word reads backwards | Correct, with English words, file names, numbers and code kept intact |
+| **Word order** | Qwen Code, Pi and most programs: every word reads backwards | Correct, with English words, file names, numbers and code kept intact |
 | **Brackets** | `(` and `)` point the wrong way | Mirrored where they belong to RTL text |
 | **Alignment** | Everything hugs the left edge | Persian paragraphs start on the right; English stays on the left |
 | **Typing** | The cursor sits at the wrong end of the line | The cursor is where the next letter goes, also inside an English word |
 
-It works with Claude Code's classic renderer and with its fullscreen one (`/tui fullscreen`), and with Qwen Code.
+It works with Claude Code's classic renderer and with its fullscreen one (`/tui fullscreen`), with Qwen Code, and with Pi in its fullscreen and its regular mode.
 
 <div align="center">
 <img src="docs/typing.gif" alt="Typing a Persian sentence with an English file name, without and with rtlfix" width="760">
@@ -67,7 +67,7 @@ npm install -g --prefix ~/.local github:VahidJbrl/rtlfix
 Without `git`, install the release archive instead:
 
 ```bash
-npm install -g https://github.com/VahidJbrl/rtlfix/archive/refs/tags/v1.4.37.tar.gz
+npm install -g https://github.com/VahidJbrl/rtlfix/archive/refs/tags/v1.5.0.tar.gz
 ```
 
 **Without npm**
@@ -96,7 +96,9 @@ npx github:VahidJbrl/rtlfix claude
 |---|---|
 | `rtlfix claude [args...]` | Starts Claude Code with right-to-left text drawn correctly |
 | `rtlfix qwen [args...]` | The same for Qwen Code |
+| `rtlfix pi [args...]` | The same for Pi |
 | `rtlfix tui <program> [args...]` | Any other terminal program, with its own arguments |
+| `rtlfix add <program>` | Gives a program its own shortcut: after `rtlfix add mylauncher`, `rtlfix mylauncher` starts it. `rtlfix remove mylauncher` undoes it |
 | `rtlfix demo` | Shows whether this terminal needs rtlfix |
 | `rtlfix doctor` | Checks Node.js, what rtlfix needs on this system and which agents are installed |
 | `rtlfix "text"` or `… \| rtlfix` | Prints text ready for this terminal, e.g. `qwen -p "سلام" \| rtlfix` |
@@ -107,6 +109,7 @@ To use it every time you open an agent in VS Code, add aliases to `~/.bashrc` (o
 if [ "$TERM_PROGRAM" = "vscode" ]; then
   alias claude='rtlfix claude'
   alias qwen='rtlfix qwen'
+  alias pi='rtlfix pi'
 fi
 ```
 
@@ -116,8 +119,11 @@ On Windows, put the same in your PowerShell profile (`notepad $PROFILE`):
 if ($env:TERM_PROGRAM -eq 'vscode') {
   function claude { rtlfix claude @args }
   function qwen { rtlfix qwen @args }
+  function pi { rtlfix pi @args }
 }
 ```
+
+If you start an agent through a script of your own, start that script with rtlfix, such as `rtlfix tui mylauncher`, or give it a shortcut with `rtlfix add mylauncher`. rtlfix recognizes Pi by the title it gives its window, so it does not need to know the name of the script.
 
 The aliases are safe in scripts and pipes: when its output is not a terminal, rtlfix simply runs the program unchanged. Inside an rtlfix session, a nested `rtlfix` runs the program directly too.
 
@@ -130,7 +136,7 @@ Piped text is handled line by line as it arrives: each line takes its own direct
 ## How it works
 
 ```
-keyboard ─────────────────────────────────►  claude / qwen
+keyboard ─────────────────────────────────►  claude / qwen / pi
 screen   ◄──────  rtlfix  ◄───────────────────────┘
 ```
 
@@ -140,7 +146,7 @@ screen   ◄──────  rtlfix  ◄────────────�
 - Lines that contain Persian, Arabic or Hebrew are redrawn: the [Unicode Bidirectional Algorithm](https://www.unicode.org/reports/tr9/) puts them in visual order, letters are replaced by their joined forms and drawn upright, brackets are mirrored, the paragraph is aligned to the right, and the cursor is placed at the visual insertion point. A line that is mostly Persian reads right to left even when it starts with an English word; English sentences and code keep their direction. A number in Latin digits keeps the form it is written in, such as `2030-04-15`, `-1.25%` or `$99.99`, and stays with an English name in front of it, as in `GPU 1`; a number in Persian or Arabic digits reads right to left with the words around it. In a Persian list, an item written in English or mostly in English, such as a name or a heading, takes the direction of the list and lines up with the Persian items around it, and the part of a right-to-left item or paragraph that wraps onto the next row stays right to left. The same holds for the choices in Claude Code's questions: when the question is Persian, every choice, including the field for your own answer, is drawn right to left, also while the mouse pointer is over it. Lists under an English heading, long English sentences and code on their own lines keep their direction. Lines are drawn before they scroll into the scrollback, so long answers read correctly there too.
 - It only changes what is displayed. What you type, the conversation history and what the model sees stay exactly as they are.
 - Window resizes, Ctrl+Z and closing the terminal are handled; when the terminal closes, the agent closes with it.
-- On Linux and macOS, each right-to-left character is sent with an invisible left-to-right mark after it, so a line keeps the order rtlfix drew it in even where the terminal hands whole words to a text engine, as VS Code does when it draws its terminal without the GPU.
+- On Linux and macOS, and in the terminal of VS Code and Cursor on Windows, each right-to-left character is sent with an invisible left-to-right mark after it, so a line keeps the order rtlfix drew it in even where the terminal hands whole words to a text engine, as VS Code does when it draws its terminal without the GPU.
 - On macOS, rtlfix uses the `script` that comes with macOS. On Windows, a small pseudo console helper takes the place of `script`. It is written in C# and built on first use with the compiler that comes with Windows, then kept in `%LOCALAPPDATA%\rtlfix`. It runs under the name of the program it hosts, such as `claude (rtlfix).exe`. In VS Code, Cursor and similar editors it uses a private copy of the console host the editor ships with, which passes the agent's output through exactly as written and leaves the editor free to update itself.
 
 Claude Code reorders right-to-left text by itself when it detects VS Code, but without joining letters or mirroring brackets, and that result cannot be reordered again reliably. So rtlfix starts Claude Code without the VS Code hint and turns the matching features back on with Claude Code's own documented settings: IDE auto-connect, synchronized output, strikethrough and hyperlinks. Settings you have chosen yourself always win.
@@ -151,6 +157,16 @@ On Windows, Claude Code always reorders right-to-left text itself. There rtlfix 
 
 In a line that mixes Persian and English, two different original orders can come out of Claude Code's reordering exactly the same, so no rule about the line itself can always tell them apart. rtlfix therefore checks each line against Claude Code's own record of the conversation, the session file it keeps under `~/.claude/projects`, and takes the order that is written there. rtlfix reads the latest part of the file first and the rest of it in the background, newest part first, so answers from earlier in a long conversation, or one you resumed, are checked too. The file is only read, never changed, and nothing leaves your machine. Claude Code saves an answer when it is complete; a line drawn while the answer was still coming in is drawn again at that moment if it was wrong.
 
+Pi leaves the order of the text alone on every system, so what rtlfix draws there is the same on Linux, macOS and Windows. It follows Pi's own way of drawing a screen:
+
+- The line that marks a quote stands on the right of a Persian quote, on each of its lines.
+- What Pi lays over the text, such as its scrollbar, the `Copied!` note, the way back to the latest message and the search box, stays where Pi puts it. The lines under it do not move.
+- A command such as `/skill:name` stays in front of the sentence you type after it.
+- When a question from Pi or one of its extensions is Persian, the choices and the answer field are drawn right to left with it.
+- In lists with columns, such as `/resume` and the command menu, each column keeps its place in a line that reads right to left, and the name of a Persian session keeps its word order in the footer and in the tab title.
+- On Linux and macOS, VS Code reports keys to Pi in the detailed form of the Kitty keyboard protocol. A held arrow key keeps moving the way the line is drawn, and shortcuts such as `Ctrl+C` also work while the keyboard is set to Persian, Arabic or Hebrew: the terminal then reports only the letter of that layout, and rtlfix adds the key it is on.
+- In fullscreen mode, Backspace or Delete removes the text you selected with the mouse in the prompt, and `Ctrl+C` with such a selection keeps what you typed. Pi by itself can only copy a selection, and it drops the one you make by double-clicking the first letter of a word there; with rtlfix every letter of the word works.
+
 The bidirectional algorithm passes all 862,000 cases of Unicode's official conformance tests (`BidiTest.txt` and `BidiCharacterTest.txt`, Unicode 18.0), and the character widths match xterm.js exactly.
 
 ## FAQ
@@ -159,13 +175,13 @@ The bidirectional algorithm passes all 862,000 cases of Unicode's official confo
 Your terminal already handles right-to-left text (for example GNOME Terminal or Konsole). Run your agent directly there. `rtlfix demo` tells you which case you are in.
 
 **In VS Code every Persian word reads backwards, letter by letter.**
-VS Code is drawing its terminal without the GPU: `terminal.integrated.gpuAcceleration` is `off`, or VS Code turned GPU drawing off after losing the GPU, for example when a laptop woke from sleep. On Linux and macOS rtlfix handles this by itself. When the agent runs on Windows, set `"terminal.integrated.gpuAcceleration": "on"` in VS Code's settings; for a Windows machine you open with Remote-SSH, set it in that machine's Remote settings (`Preferences: Open Remote Settings`). Open terminals switch over at once.
+VS Code is drawing its terminal without the GPU: `terminal.integrated.gpuAcceleration` is `off`, or VS Code turned GPU drawing off after losing the GPU, for example when a laptop woke from sleep. An agent you start with rtlfix reads correctly either way. For text you print on Windows with `rtlfix "text"` or `… | rtlfix`, set `"terminal.integrated.gpuAcceleration": "on"` in VS Code's settings; for a Windows machine you open with Remote-SSH, set it in that machine's Remote settings (`Preferences: Open Remote Settings`). Open terminals switch over at once.
 
 **Persian letters show up as empty boxes.**
 The terminal's font has no Arabic glyphs. Add a font that has them, for example DejaVu Sans Mono or Vazir Code, to `terminal.integrated.fontFamily` in VS Code.
 
 **I typed `rtlfix ls` and it printed a hint.**
-Text mode prints the words you give it. To run a program, use `rtlfix tui ls`; `claude` and `qwen` have their own shortcuts.
+Text mode prints the words you give it. To run a program, use `rtlfix tui ls`; `claude`, `qwen` and `pi` have their own shortcuts, and `rtlfix add` makes one for any other program.
 
 **Does it work on Windows and macOS?**
 Yes, natively: on macOS in VS Code's terminal and other terminals without right-to-left support, and on Windows in PowerShell or the command prompt, for example in VS Code's terminal. It also works inside WSL. Text mode (`rtlfix "text"`) works everywhere Node.js runs.
@@ -175,7 +191,8 @@ No. rtlfix only rewrites the bytes on their way to your screen.
 
 ## Limitations
 
-- Copying with the terminal's own selection copies the joined glyphs in display order, and the terminal's search box cannot find Persian text. To get the original text, copy from the agent itself: select with the mouse in Claude Code's fullscreen mode, or use `/copy`.
+- Copying with the terminal's own selection copies the joined glyphs in display order, and the terminal's search box cannot find Persian text. To get the original text, copy from the agent itself: select with the mouse in the fullscreen mode of Claude Code or Pi, or use `/copy`.
+- In Pi, a selection that holds joined emoji, such as a family, is not deleted as a whole; Backspace then does what it does in Pi. Undo brings text deleted this way back one letter at a time.
 - On a right-to-left line the arrow keys follow the line's direction; inside an English word on such a line they move the other way, as in most terminals with bidi support.
 - On Windows, rtlfix draws a mouse selection itself, because Claude Code's own selection follows its display order there: a drag anywhere, and a double or triple click in the text you are typing. When you press Backspace, Delete or Ctrl+H, rtlfix tells Claude Code what is selected, so the text is deleted as on Linux. Single clicks, double-clicks elsewhere and the scroll wheel still go to Claude Code. A drag past the top or bottom of the window does not scroll.
 - On Linux and macOS, while a Claude Code panel such as `/btw` is open, the wheel scrolls it at most three lines per notch, as Claude Code does outside VS Code.
@@ -202,6 +219,8 @@ There are no dependencies to install. The code lives in `src/`:
 | File | Purpose |
 |---|---|
 | `relay.mjs` | Screen model and redrawing of right-to-left lines |
+| `pi.mjs` | What Pi's screen looks like: quotes, dialogs, menus and what is laid over the text |
+| `pointer.mjs`, `erase.mjs`, `keys.mjs` | Mouse and keyboard: selections, deleting them, and keyboards with other letters |
 | `bidi.mjs` | Unicode Bidirectional Algorithm (UAX #9) for a single line |
 | `shaping.mjs` | Arabic letter joining |
 | `width.mjs` | Character widths, the same as xterm.js |
@@ -209,7 +228,7 @@ There are no dependencies to install. The code lives in `src/`:
 | `tui.mjs` | Starting the program in a pseudo-terminal |
 | `windows.mjs`, `conpty.cs` | The same on Windows: finding the program, quoting its arguments, and the pseudo console helper |
 | `text.mjs` | Text mode, wrapping and alignment |
-| `cli.mjs`, `setup.mjs` | Command line, `demo`, `doctor`, `install` |
+| `cli.mjs`, `agents.mjs`, `setup.mjs` | Command line, shortcuts, `demo`, `doctor`, `install` |
 
 `unicode-tables.mjs` is built from the Unicode Character Database: the current version for bidi classes, mirroring, brackets and joining, and version 12.1.0 for widths, because those are the tables xterm.js uses:
 

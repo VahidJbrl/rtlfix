@@ -1,7 +1,7 @@
 {
   "name": "rtlfix",
-  "version": "1.4.37",
-  "description": "Persian, Arabic and Hebrew that read correctly in Claude Code, Qwen Code and other terminal programs, in terminals without RTL support such as VS Code's integrated terminal",
+  "version": "1.5.0",
+  "description": "Persian, Arabic and Hebrew that read correctly in Claude Code, Qwen Code, Pi and other terminal programs, in terminals without RTL support such as VS Code's integrated terminal",
   "type": "module",
   "bin": {
     "rtlfix": "bin/rtlfix.cjs"
@@ -28,6 +28,8 @@
     "xterm.js",
     "claude-code",
     "qwen-code",
+    "pi",
+    "pi-coding-agent",
     "cli"
   ],
   "engines": {

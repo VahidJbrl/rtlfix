@@ -2,10 +2,9 @@ import { readFileSync, existsSync, statSync, realpathSync } from 'node:fs';
 import { join, delimiter } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { transformLine, wrapLine, newState, hasRtl, takesLtrMarks } from './text.mjs';
+import { AGENTS, NAME, addAgent, ownAgents, removeAgent } from './agents.mjs';
 
 const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-
-const AGENTS = new Set(['claude', 'qwen']);
 
 const HELP = `rtlfix ${PKG.version}
 Readable Persian, Arabic and Hebrew in terminals that cannot draw them
@@ -14,7 +13,10 @@ Readable Persian, Arabic and Hebrew in terminals that cannot draw them
 Usage
   rtlfix claude [args...]          start Claude Code with RTL text drawn correctly
   rtlfix qwen [args...]            the same for Qwen Code
+  rtlfix pi [args...]              the same for Pi
   rtlfix tui <program> [args...]   any other terminal program
+  rtlfix add <program>             from now on, start that program with
+                                   rtlfix <program> (rtlfix remove undoes it)
   rtlfix demo                      see whether this terminal needs rtlfix
   rtlfix doctor                    check what rtlfix needs
   rtlfix [options] [text...]       print text ready for this terminal
@@ -44,7 +46,7 @@ function demo() {
     after  │ ${after}
 
   If "after" reads correctly here and "before" does not, this terminal
-  needs rtlfix. Start your agent with:  rtlfix claude  or  rtlfix qwen
+  needs rtlfix. Start your agent with:  rtlfix claude, rtlfix qwen  or  rtlfix pi
 
   If "before" already reads correctly, this terminal draws RTL text itself
   and you do not need rtlfix here.
@@ -91,6 +93,16 @@ function onPath(name) {
     } catch { }
   }
   return false;
+}
+
+function changeList(cmd, name) {
+  if (cmd === 'remove') {
+    if (!removeAgent(name)) fail(`${name} is not on the list`);
+    console.log(`rtlfix ${name} no longer starts ${name}`);
+    return;
+  }
+  if (addAgent(name)) console.log(`rtlfix ${name} now starts ${name} with RTL text drawn correctly`);
+  else console.log(`rtlfix ${name} already starts ${name}`);
 }
 
 function makeWriter() {
@@ -154,7 +166,9 @@ function streamStdin(opts, write) {
 export async function main(argv) {
   const cmd = argv[0];
   if (cmd === 'tui') return (await import('./tui.mjs')).tuiMain(argv.slice(1));
-  if (AGENTS.has(cmd)) return (await import('./tui.mjs')).tuiMain(argv);
+  if (AGENTS.includes(cmd)) return (await import('./tui.mjs')).tuiMain(argv);
+  if ((cmd === 'add' || cmd === 'remove') && argv.length === 2 && NAME.test(argv[1])) return changeList(cmd, argv[1]);
+  if (cmd !== undefined && NAME.test(cmd) && ownAgents().includes(cmd)) return (await import('./tui.mjs')).tuiMain(argv);
   if (cmd === 'demo') return demo();
   if (cmd === 'doctor' || cmd === 'install' || cmd === 'uninstall') return (await import('./setup.mjs'))[cmd](argv.slice(1));
   if (cmd === 'help' && argv.length === 1) { console.log(HELP); return; }
@@ -164,7 +178,7 @@ export async function main(argv) {
   if (opts.texts.length > 0) {
     const text = opts.texts.join(' ');
     if (opts.texts.length === 1 && !hasRtl(text) && /^[\w.+-]+$/.test(text) && process.stdout.isTTY && onPath(text)) {
-      fail(`to run ${text} with RTL text drawn correctly, use: rtlfix tui ${text}`, 2);
+      fail(`to run ${text} with RTL text drawn correctly, use: rtlfix tui ${text}\n        or once: rtlfix add ${text}   and from then on: rtlfix ${text}`, 2);
     }
     const transform = lineTransformer(opts);
     write(text.split('\n').map(transform).join('\n') + '\n');
