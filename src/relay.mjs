@@ -369,6 +369,7 @@ export class Relay {
     this.veiled = false;
     this.frames = null;
     this.keyFlags = [];
+    this.pastes = false;
     this.visual = visual;
     this.truth = visual ? truth : null;
     this.markCells = markCells;
@@ -581,7 +582,10 @@ export class Relay {
       return r.vmap[x];
     };
     const text = buf.toString('latin1').replace(INPUT_SEQ, (m, intro, params, key, b, x, y, end, cb, cx, cy, code, shifted, rest) => {
-      if (code !== undefined) return this.keyFlags[this.keyFlags.length - 1] & 4 ? withBaseKey(m, code, shifted, rest) : m;
+      if (code !== undefined) {
+        const flags = this.keyFlags[this.keyFlags.length - 1];
+        return flags ? withBaseKey(m, code, shifted, rest, Boolean(flags & 4)) : m;
+      }
       if (key) return flip ? `\x1b${intro}${params}${key === 'C' ? 'D' : 'C'}` : m;
       if (this.pi && (b & 99) === 35 && Number(x) === this.cols) return m;
       if (b !== undefined) return `\x1b[<${b};${column(Number(x) - 1, Number(y) - 1) + 1};${y}${end}`;
@@ -2004,6 +2008,9 @@ export class Relay {
           break;
         case '25':
           this.caret = on;
+          break;
+        case '2004':
+          this.pastes = on;
           break;
         case '2026':
           this.inj += this._flush();

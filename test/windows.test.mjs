@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync, existsSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
-import { quoteArg, batchLine, commandLine, comspec, findProgram, editorConpty, privateConpty, cacheDir, conptyHost, hostName } from '../src/windows.mjs';
+import { quoteArg, batchLine, commandLine, comspec, findProgram, editorConpty, privateConpty, cacheDir, conptyHost, hostName, readClipboard } from '../src/windows.mjs';
 
 function tree(files) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'rtlfix-win-')));
@@ -172,6 +172,24 @@ test('the pseudo console helper builds, runs a program and passes on its exit co
     assert.equal(conptyHost(env, process.execPath), host);
   } finally {
     t.done();
+  }
+});
+
+test('the helper hands over the copied text, and says so when there is none', { skip: process.platform !== 'win32' || !process.env.CI }, async (t) => {
+  const box = tree([]);
+  try {
+    const host = conptyHost({ ...process.env, RTLFIX_CACHE: box.root }, process.execPath);
+    const copy = (script) => spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command', script], { encoding: 'utf8' }).status === 0;
+    const read = () => new Promise((done) => readClipboard(host, done));
+    if (!copy("Set-Clipboard -Value ([string][char]0x633 + 'a_b' + [char]0x200c + [char]0x645)")) return t.skip('no clipboard here');
+    assert.deepEqual(await read(), { text: '\u0633a_b\u200c\u0645', image: false });
+    assert.ok(copy('Add-Type -AssemblyName System.Windows.Forms, System.Drawing; [Windows.Forms.Clipboard]::SetImage((New-Object Drawing.Bitmap 8, 8))'));
+    assert.deepEqual(await read(), { text: '', image: true });
+    assert.ok(copy('Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::Clear()'));
+    assert.deepEqual(await read(), { text: '', image: false });
+    assert.equal(await new Promise((done) => readClipboard(join(box.root, 'missing.exe'), done)), null);
+  } finally {
+    box.done();
   }
 });
 

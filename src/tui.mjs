@@ -4,10 +4,11 @@ import { join } from 'node:path';
 import { constants } from 'node:os';
 import { isatty } from 'node:tty';
 import { Relay } from './relay.mjs';
-import { inputPath, COPY } from './pointer.mjs';
+import { inputPath, asPaste, COPY } from './pointer.mjs';
 import { takesLtrMarks } from './text.mjs';
 import { wheelFor } from './wheel.mjs';
 import { isPi } from './pi.mjs';
+import { ownAgents } from './agents.mjs';
 
 const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
@@ -22,6 +23,8 @@ export function isClaude(cmd) {
 }
 
 const isQwen = (cmd) => cmd.slice(0, 3).some((a) => /(^|[/\\])qwen(\.exe|\.cmd|\.js)?$|@qwen-code[/\\]/.test(String(a)));
+
+const nameOf = (cmd) => String(cmd[0]).replace(/^.*[/\\]|\.(?:cmd|exe|bat)$/gi, '');
 
 export function piOrNot(cmd) {
   if (isPi(cmd)) return true;
@@ -162,7 +165,7 @@ function fixClipboard(from, to) {
   } catch { }
 }
 
-function pipeRelay(child, { cursor, hello = false, filter = null, visual = false, markCells = false, ltrMarks = false, truth = null, pi = null, wheel = null, onTty = null, onStop = null } = {}) {
+function pipeRelay(child, { cursor, hello = false, filter = null, visual = false, markCells = false, ltrMarks = false, truth = null, pi = null, wheel = null, clipboard = null, picture = '', blanks = false, onTty = null, onStop = null } = {}) {
   let relay = hello ? null : new Relay({ cols: process.stdout.columns, rows: process.stdout.rows, cursor, visual, ltrMarks, truth, pi });
   let head = Buffer.alloc(0);
   let tail = Buffer.alloc(0);
@@ -202,6 +205,9 @@ function pipeRelay(child, { cursor, hello = false, filter = null, visual = false
     show: (fn) => render(fn, Buffer.alloc(0)),
     copy: copyOut,
     fix: process.platform === 'win32' ? fixClipboard : null,
+    clipboard,
+    picture,
+    blanks,
   });
   const fixCopies = (buf) => {
     if (!visual) return buf;
@@ -328,7 +334,18 @@ async function tuiWindows(cmd, env) {
   });
   const claude = isClaude(cmd);
   const truth = claude ? new (await import('./transcript.mjs')).Transcript({ cwd: process.cwd(), env }) : null;
-  const io = pipeRelay(child, { hello: true, visual: claude, markCells: true, truth, pi: piOrNot(cmd) });
+  const qwen = isQwen(cmd) || /qwen/i.test(nameOf(cmd));
+  const agent = claude || qwen || isPi(cmd) || ownAgents(env).includes(nameOf(cmd));
+  const io = pipeRelay(child, {
+    hello: true,
+    visual: claude,
+    markCells: true,
+    truth,
+    pi: piOrNot(cmd),
+    clipboard: agent ? (done) => windows.readClipboard(host, done) : null,
+    picture: claude ? '\x1bv' : qwen ? asPaste('', true) : '',
+    blanks: claude,
+  });
   process.stdout.on('error', () => child.kill());
   for (const sig of ['SIGINT', 'SIGBREAK', 'SIGHUP', 'SIGTERM']) process.on(sig, () => child.kill());
   child.on('close', (code) => {

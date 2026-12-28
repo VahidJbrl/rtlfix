@@ -1,6 +1,6 @@
 {
   "name": "rtlfix",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "description": "Persian, Arabic and Hebrew that read correctly in Claude Code, Qwen Code, Pi and other terminal programs, in terminals without RTL support such as VS Code's integrated terminal",
   "type": "module",
   "bin": {

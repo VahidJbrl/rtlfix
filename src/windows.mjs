@@ -2,7 +2,7 @@ import { existsSync, statSync, readFileSync, readdirSync, mkdirSync, writeFileSy
 import { join, extname, dirname, win32 } from 'node:path';
 import { homedir, release } from 'node:os';
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 
 const SOURCE = new URL('./conpty.cs', import.meta.url);
 const META = /([()\][%!^"`<>&|;, *?])/g;
@@ -111,6 +111,14 @@ export function conptyHost(env = process.env, program = '') {
     rmSync(tmp, { force: true });
   }
   return existsSync(exe) ? exe : built;
+}
+
+export function readClipboard(host, done) {
+  execFile(host, ['clipboard'], { encoding: 'utf8', timeout: 4000, maxBuffer: 1 << 28, windowsHide: true }, (error, out) => {
+    const nl = error ? -1 : out.indexOf('\n');
+    const kind = out.slice(0, Math.max(nl, 0));
+    done(nl < 0 ? null : { text: kind === 'text' ? out.slice(nl + 1) : '', image: kind === 'image' });
+  });
 }
 
 function build(source, dir, exe, env) {

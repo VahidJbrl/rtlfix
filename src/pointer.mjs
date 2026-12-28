@@ -1,18 +1,27 @@
 import { logicalText } from './relay.mjs';
+import { IDLE, shortcut } from './keys.mjs';
 
 export const COPY = '\x1b]52;';
 const MOUSE = /\x1b\[<\d+;\d+;\d+[Mm]/g;
 const POINTER = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
-const PARTIAL = /\x1b(?:\[[\d;<=>?]*|O|\[M[\s\S]{0,2})?$/;
+const PARTIAL = /\x1b(?:\[[\d:;<=>?]*|O|\[M[\s\S]{0,2})?$/;
 const DOUBLE_CLICK = 500;
 const ERASE = /^(?:\x7f|\x08|\x1b\[3~)/;
 const ERASES = /^(?:\x7f|\x08|\x1b\[3(?:;1(?::1)?)?~|\x1b\[127(?:;2(?::1)?)?u)/;
 const COPIES = /^(?:\x03|\x1b\[(?:99|\d+:\d*:99);5(?::1)?u)/;
-const IDLE = /\x1b\[(?:[IO]|[\d;:]*:3[A-Za-z~])/g;
 const RELEASED = /^[\s\S]*\x1b\[<\d+;\d+;\d+m/;
+const PASTE_ON = '\x1b[200~';
+const PASTE_OFF = '\x1b[201~';
+const CHORD = /[\x01-\x1a]|\x1b\[[\d:]+;[\d:]+(?:;[\d:]*)?u/g;
+const CONTROLS = /[\0-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
 const SETTLE = 120;
 
-export function inputPath({ relay, visual = false, wheel = null, send, show, copy, fix = null, clock = Date.now, wait = 25 }) {
+export function asPaste(text, bracketed) {
+  const lines = text.replace(/\r?\n/g, '\r').replace(/\x1b/g, '\u241b').replace(CONTROLS, '');
+  return bracketed ? `${PASTE_ON}${lines}${PASTE_OFF}` : lines;
+}
+
+export function inputPath({ relay, visual = false, wheel = null, send, show, copy, fix = null, clipboard = null, picture = '', blanks = false, clock = Date.now, wait = 25 }) {
   let selecting = false;
   let press = null;
   let dragging = false;
@@ -20,6 +29,8 @@ export function inputPath({ relay, visual = false, wheel = null, send, show, cop
   let handed = null;
   let pending = '';
   let waiting = null;
+  let late = null;
+  let before = '';
 
   const marked = () => {
     const r = relay();
@@ -41,18 +52,20 @@ export function inputPath({ relay, visual = false, wheel = null, send, show, cop
     let out = '';
     let last = 0;
     const typed = (text) => {
-      const key = text.replace(/\x1b\[[IO]/g, '');
+      const key = text.replace(IDLE, '');
       if (!key || dragging || !marked()) {
         out += text;
         return;
       }
-      if (key === '\x03') {
+      const name = shortcut(key);
+      if (name === 'ctrl+c') {
+        take();
         mark(null);
         return;
       }
-      if (key !== '\x1b' && key !== '\x18') {
+      if (name !== 'escape' && name !== 'ctrl+x') {
         const r = relay();
-        const lead = ERASE.test(key) ? r.handoff() : '';
+        const lead = ERASE.test(key) || name === 'ctrl+h' ? r.handoff() : '';
         if (lead) {
           handed = { text: r.selectedText(), until: clock() + 1500 };
           parts.push([out, true], [lead, false]);
@@ -189,7 +202,45 @@ export function inputPath({ relay, visual = false, wheel = null, send, show, cop
     }, ms);
   };
 
+  const paste = (key) => {
+    late = [];
+    clipboard((found) => {
+      const r = relay();
+      const out = found && found.text ? asPaste(found.text, !r || r.pastes) : found && found.image && picture ? picture : key;
+      if (out) send(input(Buffer.from(out, 'utf8')));
+      const rest = late;
+      late = null;
+      for (const b of rest) feed(b);
+    });
+  };
+
+  const pasted = (s) => {
+    const r = relay();
+    if (s.includes(PASTE_ON) || (r && r.keys.pasting)) {
+      before = (before + s).slice(-PASTE_ON.length - PASTE_OFF.length);
+      if (!blanks || before !== PASTE_ON + PASTE_OFF) return false;
+      before = '';
+      send(input(Buffer.from(s, 'latin1')));
+      paste('');
+      return true;
+    }
+    before = '';
+    for (const m of s.matchAll(CHORD)) {
+      if (shortcut(m[0]) !== 'ctrl+v' || s[m.index - 1] === '\x1b') continue;
+      if (m.index) send(input(Buffer.from(s.slice(0, m.index), 'latin1')));
+      paste(m[0]);
+      const rest = s.slice(m.index + m[0].length);
+      if (rest) feed(Buffer.from(rest, 'latin1'));
+      return true;
+    }
+    return false;
+  };
+
   const feed = (buf) => {
+    if (late) {
+      late.push(buf);
+      return;
+    }
     clearTimeout(waiting);
     let s = pending + buf.toString('latin1');
     pending = '';
@@ -208,7 +259,7 @@ export function inputPath({ relay, visual = false, wheel = null, send, show, cop
       s = s.slice(0, cut.index);
       hold(cut[0], wait);
     }
-    if (s) send(input(Buffer.from(s, 'latin1')));
+    if (s && !(clipboard && pasted(s))) send(input(Buffer.from(s, 'latin1')));
   };
 
   const copied = (seq) => {

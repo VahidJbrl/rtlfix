@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.3 (2026-12-27)
+
+Copy and paste work in every keyboard language: `Ctrl+V` and `Ctrl+C` in Claude Code, Qwen Code and Pi.
+
+- On Windows, `Ctrl+V` pastes every time. VS Code pastes into a terminal itself, except where it sees a PowerShell prompt: there it sends only the key. It keeps one note of this for all its terminals. So when a command in another terminal ended and PowerShell showed its prompt again, `Ctrl+V` in Claude Code sent only the key, until you switched terminals, and Claude Code on Windows does nothing with that key. This happened in every keyboard language, with and without rtlfix. rtlfix now reads the clipboard when it gets the key and pastes the text itself: in the prompt, a `/btw` side chat, your own answer to a question and every other field.
+- On Windows, `Ctrl+V` also pastes a copied picture into Claude Code. Only `Alt+V` did so before.
+- On Windows, `Ctrl+C` copies the text you selected with the mouse and leaves the prompt as it is. In VS Code it emptied the prompt, in every keyboard language, because rtlfix knew this key only in its older form and not in the one VS Code sends. `Esc` and `Ctrl+X` keep such a selection.
+- In Qwen Code, `Ctrl+C` and the other shortcuts work while the keyboard is set to Persian, Arabic or Hebrew, on every system. In VS Code they did nothing there, so you could not stop or leave Qwen Code without changing the language.
+
 ## 1.5.2 (2026-12-27)
 
 In a `/btw` side chat, what you type stays in place on every line, and the `⏎` sign stays after your text.

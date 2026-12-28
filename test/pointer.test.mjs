@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Relay } from '../src/relay.mjs';
-import { inputPath } from '../src/pointer.mjs';
+import { inputPath, asPaste } from '../src/pointer.mjs';
 
 const ESC = '\x1b';
 const cup = (y, x) => `${ESC}[${y};${x}H`;
@@ -175,4 +175,142 @@ test('on Linux and macOS the program keeps its own selection', () => {
   assert.deepEqual(copies, []);
   assert.equal(type('\x03'), '\x03');
   assert.equal(type('\x7f'), '\x7f');
+});
+
+const KEYS_V = ['\x16', `${ESC}[118;5u`, `${ESC}[1585;5u`, `${ESC}[1585::118;5u`, `${ESC}[1492;5u`];
+
+function paster(found, { pastes = true, picture = `${ESC}v`, blanks = true, flags = 0 } = {}) {
+  const r = new Relay({ cols: COLS, rows: 5, visual: true });
+  r.push(Buffer.from(`${flags ? `${ESC}[>${flags}u` : ''}${pastes ? `${ESC}[?2004h` : ''}`));
+  const sent = [];
+  const asked = [];
+  const path = inputPath({
+    relay: () => r,
+    visual: true,
+    send: (b) => sent.push(b.toString('utf8')),
+    show: (fn) => fn(),
+    copy: () => { },
+    clipboard: (done) => asked.push(done),
+    picture,
+    blanks,
+    wait: 5,
+  });
+  const press = (s) => path.feed(Buffer.from(s, 'utf8'));
+  return { r, press, sent, asked, answer: () => asked.shift()(found) };
+}
+
+test('Windows: Ctrl+V pastes the copied text itself when the terminal sent only the key, in every keyboard layout', () => {
+  for (const key of KEYS_V) {
+    const p = paster({ text: '\u0633\u0644\u0627\u0645\r\nfile_name', image: false });
+    p.press(key);
+    assert.deepEqual(p.sent, []);
+    p.answer();
+    assert.deepEqual(p.sent, [`${ESC}[200~\u0633\u0644\u0627\u0645\rfile_name${ESC}[201~`]);
+    assert.equal(p.r.keys.text, '\u0633\u0644\u0627\u0645\nfile_name');
+    assert.equal(p.asked.length, 0);
+  }
+});
+
+test('Windows: keys typed while the clipboard is read stay behind the pasted text', () => {
+  const p = paster({ text: 'one', image: false });
+  p.press(`a\x16b`);
+  p.press('c');
+  p.press(`${ESC}[D`);
+  assert.deepEqual(p.sent, ['a']);
+  p.answer();
+  assert.equal(p.sent.join(''), `a${ESC}[200~one${ESC}[201~bc${ESC}[D`);
+  p.press('d');
+  assert.equal(p.sent.at(-1), 'd');
+  p.press('\x16\x16');
+  p.answer();
+  p.answer();
+  assert.equal(p.sent.slice(-2).join(''), `${ESC}[200~one${ESC}[201~`.repeat(2));
+});
+
+test('Windows: a key that arrives in two pieces is still one key', () => {
+  for (const at of [1, 2, 5, 7, 9]) {
+    const key = `${ESC}[1585::118;5u`;
+    const p = paster({ text: 'one', image: false });
+    p.press(key.slice(0, at));
+    p.press(key.slice(at));
+    assert.equal(p.asked.length, 1, String(at));
+    p.answer();
+    assert.deepEqual(p.sent, [`${ESC}[200~one${ESC}[201~`]);
+  }
+});
+
+test('Windows: with a picture copied, Ctrl+V sends the key the program pastes pictures with', () => {
+  const p = paster({ text: '', image: true });
+  p.press('\x16');
+  p.answer();
+  assert.deepEqual(p.sent, [`${ESC}v`]);
+  const own = paster({ text: '', image: true }, { picture: '', flags: 7 });
+  own.press(`${ESC}[1585;5u`);
+  own.answer();
+  assert.deepEqual(own.sent, [`${ESC}[1585::118;5u`]);
+});
+
+test('Windows: Ctrl+V goes to the program as it came when nothing can be pasted', () => {
+  for (const found of [null, { text: '', image: false }]) {
+    const p = paster(found);
+    p.press(`${ESC}[118;5u`);
+    p.answer();
+    assert.deepEqual(p.sent, [`${ESC}[118;5u`]);
+  }
+});
+
+test('Windows: a paste the terminal makes itself passes through, and an empty one means a picture', () => {
+  const p = paster({ text: '', image: true });
+  p.press(`${ESC}[200~a\x16b${ESC}[201~`);
+  p.press(`${ESC}[200~`);
+  p.press('a\x16b');
+  p.press(`${ESC}[201~`);
+  assert.equal(p.asked.length, 0);
+  assert.equal(p.sent.join(''), `${ESC}[200~a\x16b${ESC}[201~`.repeat(2));
+  for (const parts of [[`${ESC}[200~${ESC}[201~`], [`${ESC}[200~`, `${ESC}[201~`]]) {
+    p.sent.length = 0;
+    for (const part of parts) p.press(part);
+    assert.equal(p.sent.join(''), `${ESC}[200~${ESC}[201~`);
+    p.answer();
+    assert.equal(p.sent.join(''), `${ESC}[200~${ESC}[201~${ESC}v`);
+  }
+  const other = paster({ text: '', image: true }, { blanks: false });
+  other.press(`${ESC}[200~${ESC}[201~`);
+  assert.equal(other.asked.length, 0);
+});
+
+test('pasted text cannot end the paste early or press keys', () => {
+  assert.equal(asPaste(`a${ESC}[201~\x03b\tc\nd`, true), `${ESC}[200~a\u241b[201~b\tc\rd${ESC}[201~`);
+  assert.equal(asPaste('a\r\nb', false), 'a\rb');
+  const p = paster({ text: 'x\ny', image: false }, { pastes: false });
+  p.press('\x16');
+  p.answer();
+  assert.deepEqual(p.sent, ['x\ry']);
+});
+
+test('Claude Code on Windows: Ctrl+C copies the selected text and leaves the prompt alone, in every form and layout', () => {
+  for (const key of ['\x03', `${ESC}[99;5u`, `${ESC}[1586;5u`, `${ESC}[1586::99;5u`]) {
+    const r = prompt();
+    const { type, copies } = rig(r);
+    type(mouse(0, shownAt(r, 2, WORD[0])));
+    type(mouse(32, shownAt(r, 2, WORD[1])));
+    type(mouse(0, shownAt(r, 2, WORD[1]), 'm'));
+    assert.equal(r.selectedText(), 'متن');
+    assert.equal(type(key), '', JSON.stringify(key));
+    assert.equal(r.sel, null);
+    assert.deepEqual(copies, ['متن', 'متن']);
+    assert.equal(type(key), key);
+  }
+});
+
+test('Claude Code on Windows: Esc and Ctrl+X keep the selection in the form newer terminals send them', () => {
+  const r = prompt();
+  const { type } = rig(r);
+  type(mouse(0, shownAt(r, 2, WORD[0])));
+  type(mouse(32, shownAt(r, 2, WORD[1])));
+  type(mouse(0, shownAt(r, 2, WORD[1]), 'm'));
+  for (const key of [`${ESC}[27u`, `${ESC}[120;5u`, `${ESC}[1591;5u`]) {
+    assert.equal(type(key), key);
+    assert.equal(r.selectedText(), 'متن');
+  }
 });

@@ -17,6 +17,8 @@ static class RtlfixConpty
     const ushort VK_MENU = 0x12;
     const ushort WINDOW_BUFFER_SIZE_EVENT = 0x0004;
     const uint INFINITE = 0xFFFFFFFF;
+    const uint CF_BITMAP = 2;
+    const uint CF_UNICODETEXT = 13;
     static readonly IntPtr PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = (IntPtr)0x00020016;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -92,6 +94,13 @@ static class RtlfixConpty
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr LoadLibraryW(string name);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi)] static extern IntPtr GetProcAddress(IntPtr module, string name);
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr memory);
+    [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr memory);
+    [DllImport("kernel32.dll")] static extern UIntPtr GlobalSize(IntPtr memory);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool OpenClipboard(IntPtr owner);
+    [DllImport("user32.dll")] static extern bool CloseClipboard();
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr GetClipboardData(uint format);
+    [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
 
     static IntPtr console = IntPtr.Zero;
     static IntPtr screen = IntPtr.Zero;
@@ -109,6 +118,7 @@ static class RtlfixConpty
 
     static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "clipboard") return PrintClipboard();
         string commandLine = Environment.GetEnvironmentVariable("RTLFIX_COMMAND");
         string library = Environment.GetEnvironmentVariable("RTLFIX_CONPTY");
         Environment.SetEnvironmentVariable("RTLFIX_COMMAND", null);
@@ -216,6 +226,39 @@ static class RtlfixConpty
         DeleteProcThreadAttributeList(list);
         Marshal.FreeHGlobal(list);
         return (int)code;
+    }
+
+    static int PrintClipboard()
+    {
+        bool open = OpenClipboard(IntPtr.Zero);
+        for (int i = 0; !open && i < 40; i++)
+        {
+            Thread.Sleep(25);
+            open = OpenClipboard(IntPtr.Zero);
+        }
+        if (!open) return 1;
+        string text = "";
+        bool image = false;
+        try
+        {
+            IntPtr data = GetClipboardData(CF_UNICODETEXT);
+            IntPtr start = data == IntPtr.Zero ? IntPtr.Zero : GlobalLock(data);
+            if (start != IntPtr.Zero)
+            {
+                text = Marshal.PtrToStringUni(start, (int)(GlobalSize(data).ToUInt64() / 2));
+                GlobalUnlock(data);
+                int end = text.IndexOf('\0');
+                if (end >= 0) text = text.Substring(0, end);
+            }
+            image = IsClipboardFormatAvailable(CF_BITMAP);
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+        byte[] bytes = Encoding.UTF8.GetBytes(text.Length > 0 ? "text\n" + text : image ? "image\n" : "none\n");
+        using (Stream answer = Console.OpenStandardOutput()) answer.Write(bytes, 0, bytes.Length);
+        return 0;
     }
 
     static int Open(string library, IntPtr inRead, IntPtr outWrite)

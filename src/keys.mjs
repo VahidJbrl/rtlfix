@@ -11,9 +11,26 @@ const ROWS = [
 ];
 const BASE = new Map(ROWS.flatMap(([keys, letters]) => [...letters].map((c, k) => [c.codePointAt(0), keys.charCodeAt(k)])));
 const SHORTCUT = 2 | 4 | 8;
+const CTRL = 4;
+const LOCKS = 64 | 128;
+const KITTY = /^\x1b\[(\d+)(?::\d*)?(?::(\d+))?(?:;(\d+)(?::1)?(?:;[\d:]*)?)?u$/;
+export const IDLE = /\x1b\[(?:[IO]|[\d;:]*:3[A-Za-z~])/g;
 
-export function withBaseKey(seq, code, shifted, rest) {
+export function withBaseKey(seq, code, shifted, rest, alternates = true) {
   const base = BASE.get(Number(code));
   const mods = Number(/^;(\d+)/.exec(rest)[1]) - 1;
-  return base && mods & SHORTCUT ? `\x1b[${code}:${shifted || ''}:${base}${rest}u` : seq;
+  if (!base || !(mods & SHORTCUT)) return seq;
+  return alternates ? `\x1b[${code}:${shifted || ''}:${base}${rest}u` : `\x1b[${base}${rest}u`;
+}
+
+export function shortcut(text) {
+  const key = text.replace(IDLE, '');
+  if (key === '\x1b') return 'escape';
+  if (key.length === 1 && key >= '\x01' && key <= '\x1a') return `ctrl+${String.fromCharCode(key.charCodeAt(0) + 96)}`;
+  const m = KITTY.exec(key);
+  if (!m) return '';
+  const code = Number(m[2]) || BASE.get(Number(m[1])) || Number(m[1]);
+  const mods = ((Number(m[3]) || 1) - 1) & ~LOCKS;
+  if (code === 27 && !mods) return 'escape';
+  return mods === CTRL && code >= 97 && code <= 122 ? `ctrl+${String.fromCharCode(code)}` : '';
 }
